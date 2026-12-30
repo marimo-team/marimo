@@ -37,6 +37,11 @@ def test_health(client: TestClient) -> None:
     assert response.json() == {"status": "healthy"}
 
 
+def test_deferred_health(client: TestClient) -> None:
+    response = client.get("/health?deferred=1")
+    assert response.json() == {"status": "healthy", "deferred": True}
+
+
 def test_status(client: TestClient) -> None:
     # Unauthorized
     response = client.get("/api/status")

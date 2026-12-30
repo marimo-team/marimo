@@ -73,7 +73,12 @@ def parse_connection_params(
 
     # Extract config-based parameters
     config = app_state.config_manager_at_file(file_key).get_config()
-    auto_instantiate = config.runtime.auto_instantiate
+    # A first Run from a saved page submits its own cells after attach.
+    # The connection may suppress autorun, never enable it against user config.
+    auto_instantiate = (
+        config.runtime.auto_instantiate
+        and app_state.query_params("auto_instantiate") != "false"
+    )
 
     return ConnectionParams(
         session_id=session_id,

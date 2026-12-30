@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSerializedLayout } from "@/core/layout/layout";
 import { initialLayoutState, layoutStateAtom } from "@/core/layout/state";
 import { kioskModeAtom } from "@/core/mode";
+import { deferredPreviewAtom } from "@/core/session/deferred-preview";
 import { runtimeConfigAtom } from "@/core/runtime/config";
 import { RuntimeManager } from "@/core/runtime/runtime";
 import { store } from "@/core/state/jotai";
@@ -97,6 +98,37 @@ describe("mount", () => {
 
     expect(error).toBeUndefined();
     expect(store.get(pairConfigAtom)).toBeUndefined();
+  });
+
+  it("defers health checks and admission for a saved editor", () => {
+    const open = vi.fn();
+    const error = mount(
+      {
+        ...baseOptions,
+        notebook: {
+          version: "1",
+          metadata: {},
+          cells: [{ id: "cell", code: "print(1)" }],
+        },
+      },
+      mockElement,
+      { notebookKey: "book", open },
+    );
+    expect(error).toBeUndefined();
+    expect(store.get(deferredPreviewAtom)?.snapshot.cells[0].code).toBe(
+      "print(1)",
+    );
+    expect(RuntimeManager.prototype.init).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to a live connection for an empty deferred editor", () => {
+    const error = mount(baseOptions, mockElement, {
+      notebookKey: "book",
+      open: vi.fn(),
+    });
+    expect(error?.message).toMatch(/requires an editor with saved cells/);
+    expect(RuntimeManager.prototype.init).not.toHaveBeenCalled();
   });
 
   it("starts looking for the page's runtime", () => {

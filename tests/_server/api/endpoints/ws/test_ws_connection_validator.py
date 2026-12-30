@@ -63,3 +63,18 @@ def test_file_query_param_wins_over_unique_file_key() -> None:
     )
     assert isinstance(result, ConnectionParams)
     assert result.file_key == "other.py"
+
+
+def test_connection_can_only_suppress_autorun() -> None:
+    state = _app_state(query={"session_id": "s", "auto_instantiate": "false"})
+    result = parse_connection_params(state)
+    assert isinstance(result, ConnectionParams)
+    assert not result.auto_instantiate
+
+    state = _app_state(query={"session_id": "s", "auto_instantiate": "true"})
+    state.config_manager_at_file.return_value.get_config.return_value = (
+        MarimoConfig.from_dict({"runtime": {"auto_instantiate": False}})
+    )
+    result = parse_connection_params(state)
+    assert isinstance(result, ConnectionParams)
+    assert not result.auto_instantiate

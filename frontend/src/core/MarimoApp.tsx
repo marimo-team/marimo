@@ -4,6 +4,8 @@ import "../css/app/App.css";
 import "iconify-icon";
 
 import { Provider as SlotzProvider } from "@marimo-team/react-slotz";
+import { useAtomValue } from "jotai";
+import { deferredPreviewAtom } from "./session/deferred-preview";
 import type React from "react";
 import { memo, type PropsWithChildren, Suspense } from "react";
 import { TailwindIndicator } from "@/components/debug/indicator";
@@ -26,6 +28,9 @@ export const FORCE_TW_CLASSES =
   "prose prose-sm prose-base prose-lg prose-xl prose-2xl dark:prose-invert";
 
 // Lazy imports
+const LazyPreviewPage = reactLazyWithPreload(
+  () => import("@/components/pages/deferred-preview"),
+);
 const LazyHomePage = reactLazyWithPreload(
   () => import("@/components/pages/home-page"),
 );
@@ -64,7 +69,11 @@ export const MarimoApp: React.FC = memo(() => {
   const appConfig = useAppConfig();
   const editorFontSize = toRem(userConfig.display.code_editor_font_size);
 
+  const preview = useAtomValue(deferredPreviewAtom);
   const renderBody = () => {
+    if (preview) {
+      return <LazyPreviewPage.Component preview={preview} />;
+    }
     const initialMode = getInitialAppMode();
     if (initialMode === "home") {
       return <LazyHomePage.Component />;

@@ -107,6 +107,7 @@ export const RunButton = (props: {
 
   return (
     <ToolbarItem
+      aria-label="Run cell"
       tooltip={tooltipMsg}
       disabled={inactive}
       onClick={onClick}

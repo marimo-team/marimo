@@ -16,7 +16,7 @@ export const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
 };
 
 export const runtimeConfigAtom = atom<RuntimeConfig>(DEFAULT_RUNTIME_CONFIG);
-const runtimeManagerAtom = atom<RuntimeManager>(
+export const runtimeManagerAtom = atom<RuntimeManager>(
   (get) => new RuntimeManager(get(runtimeConfigAtom)),
 );
 
