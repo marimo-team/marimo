@@ -644,12 +644,18 @@ export const AggregationSelect = ({
   defaultAggregation?: AggregationFn;
 }) => {
   const form = useFormContext();
-  const availableAggregations =
-    selectedDataType === "string" ? STRING_AGGREGATION_FNS : AGGREGATION_FNS;
-
   const { chartType } = useChartFormContext();
-  // Heatmap already has binning as an option elsewhere
-  const isBinningAllowed = chartType !== ChartType.HEATMAP;
+  const aggregationOptions =
+    selectedDataType === "string" ? STRING_AGGREGATION_FNS : AGGREGATION_FNS;
+  // Heatmaps have their own binning controls.
+  const availableAggregations = aggregationOptions.filter(
+    (option) => option !== BIN_AGGREGATION || chartType !== ChartType.HEATMAP,
+  );
+
+  const getDisplayedAggregation = (value?: AggregationFn) => {
+    const selection = value ?? defaultAggregation ?? NONE_VALUE;
+    return availableAggregations.includes(selection) ? selection : NONE_VALUE;
+  };
 
   const renderSubtitle = (text: string) => {
     return <span className="text-xs text-muted-foreground pr-10">{text}</span>;
@@ -708,11 +714,7 @@ export const AggregationSelect = ({
           <FormControl>
             <Select
               {...field}
-              value={(
-                field.value ??
-                defaultAggregation ??
-                NONE_VALUE
-              ).toString()}
+              value={getDisplayedAggregation(field.value)}
               onValueChange={(value) => {
                 handleFieldChange({
                   value,
@@ -738,9 +740,6 @@ export const AggregationSelect = ({
                       subtitle,
                     });
                     if (agg === BIN_AGGREGATION) {
-                      if (!isBinningAllowed) {
-                        return null;
-                      }
                       return (
                         <div key={agg}>
                           <SelectSeparator />

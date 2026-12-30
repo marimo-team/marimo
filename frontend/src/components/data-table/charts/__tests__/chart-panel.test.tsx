@@ -81,13 +81,17 @@ describe("ChartPanel", () => {
       fireEvent.keyDown(trigger, { key: "Enter" });
       fireEvent.keyDown(getByRole("option", { name }), { key: "Enter" });
     };
-    const expectEncoding = async (field: string, type: string) => {
+    const expectEncoding = async (
+      field: string,
+      type: string,
+      aggregate?: string,
+    ) => {
       await waitFor(() => {
         expect(vi.mocked(LazyVegaEmbed).mock.lastCall?.[0].spec).toMatchObject({
           encoding: {
             x: { field: "x", type: "quantitative" },
             y: { field: "y", type: "quantitative" },
-            color: { field, type },
+            color: { field, type, aggregate },
           },
         });
       });
@@ -107,13 +111,24 @@ describe("ChartPanel", () => {
     expect(dataType).toHaveTextContent("Number");
     await expectEncoding("y", "quantitative");
 
+    chooseOption(aggregation, /^Mean/);
+    expect(aggregation).toHaveTextContent("Mean");
+    await expectEncoding("y", "quantitative", "mean");
+
     chooseOption(dataType, /^Categorical/);
     expect(dataType).toHaveTextContent("Categorical");
     await expectEncoding("y", "nominal");
+    expect(aggregation).toHaveTextContent("None");
+
+    chooseOption(dataType, /^Number/);
+    expect(aggregation).toHaveTextContent("Mean");
+    await expectEncoding("y", "quantitative", "mean");
+
+    chooseOption(dataType, /^Categorical/);
 
     chooseOption(colorColumn, "group");
     expect(dataType).toHaveTextContent("Number");
-    await expectEncoding("group", "quantitative");
+    await expectEncoding("group", "quantitative", "mean");
 
     chooseOption(colorColumn, "Count of records");
     expect(color.queryByRole("combobox", { name: "Data Type" })).toBeNull();
