@@ -196,3 +196,84 @@ def test_module_global_import(caplog: pytest.LogCaptureFixture) -> None:
     py = _convert_code_cells("count = 0", "global count\nimport math as count")
     assert "import math as count" in py
     assert "global count" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        pytest.param(
+            [
+                "total = 0",
+                "for n in [1, 2, 3]:\n    total = total + n\nprint(total)",
+            ],
+            "6",
+            id="for-loop-reassignment",
+        ),
+        pytest.param(
+            [
+                "total = 0",
+                "for n in [1, 2, 3]:\n    total += n\nprint(total)",
+            ],
+            "6",
+            id="for-loop-aug-assign",
+        ),
+        pytest.param(
+            [
+                "total = 10",
+                "for n in []:\n    total = total + n\nprint(total)",
+            ],
+            "10",
+            id="for-loop-zero-iterations",
+        ),
+        pytest.param(
+            [
+                "x = 5",
+                "if x > 10:\n    x = 10\nprint(x)",
+            ],
+            "5",
+            id="conditional-not-taken",
+        ),
+        pytest.param(
+            [
+                "x = 20",
+                "if x > 10:\n    x = 10\nprint(x)",
+            ],
+            "10",
+            id="conditional-taken",
+        ),
+        pytest.param(
+            [
+                "x = 1",
+                "while x < 10:\n    x = x * 2\nprint(x)",
+            ],
+            "16",
+            id="while-loop",
+        ),
+        pytest.param(
+            [
+                "x = 'fallback'",
+                "try:\n    int('bad')\n    x = 'ok'\nexcept ValueError:\n    pass\nprint(x)",
+            ],
+            "fallback",
+            id="try-except-fallback",
+        ),
+        pytest.param(
+            [
+                "a = 1",
+                "a += 2\nprint(a)",
+            ],
+            "3",
+            id="top-level-aug-assign",
+        ),
+    ],
+)
+def test_loop_and_conditional_redefinitions_execute_correctly(
+    tmp_path: Path, sources: list[str], expected: str
+) -> None:
+    script = tmp_path / "converted.py"
+    script.write_text(_convert_code_cells(*sources))
+    result = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == expected

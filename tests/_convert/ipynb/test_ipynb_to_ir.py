@@ -1981,3 +1981,80 @@ def test_rename_in_scope_returns_source_verbatim_when_unchanged(
     renamer = PrivateRenamer(mapping)
     assert _rename_in_scope(source, 0, renamer) is source
     assert not renamer.made_changes
+
+
+def test_transform_duplicate_definitions_loop_carry_in() -> None:
+    sources = [
+        "total = 0",
+        "for n in [1, 2, 3]:\n    total = total + n\nprint(total)",
+        "for n in [4, 5]:\n    total += n\nprint(total)",
+    ]
+    result = transform_duplicate_definitions(sources)
+    assert_sources_equal(
+        result,
+        [
+            "total = 0",
+            "total_1 = total\nfor n in [1, 2, 3]:\n    total_1 = total_1 + n\nprint(total_1)",
+            "total_2 = total_1\nfor n_1 in [4, 5]:\n    total_2 = total_2 + n_1\nprint(total_2)",
+        ],
+    )
+
+
+def test_transform_duplicate_definitions_conditional_carry_in() -> None:
+    sources = [
+        "x = 5",
+        "if x > 10:\n    x = 10\nprint(x)",
+    ]
+    result = transform_duplicate_definitions(sources)
+    assert_sources_equal(
+        result,
+        [
+            "x = 5",
+            "x_1 = x\nif x_1 > 10:\n    x_1 = 10\nprint(x_1)",
+        ],
+    )
+
+
+def test_transform_duplicate_definitions_exhaustive_if_else_no_carry_in() -> (
+    None
+):
+    sources = [
+        "x = 5",
+        "if x > 10:\n    x = 10\nelse:\n    x = 0\nprint(x)",
+    ]
+    result = transform_duplicate_definitions(sources)
+    assert_sources_equal(
+        result,
+        [
+            "x = 5",
+            "if x > 10:\n    x_1 = 10\nelse:\n    x_1 = 0\nprint(x_1)",
+        ],
+    )
+
+
+def test_transform_fixup_keeps_prior_aug_assign_and_conditional_reads() -> (
+    None
+):
+    # Augmented assignment in a later cell depends on the earlier cell.
+    sources = [
+        "total = 0",
+        "for n in [1, 2, 3]:\n    total += n\nprint(total)",
+    ]
+    assert transform_fixup_multiple_definitions(sources) == sources
+
+    # Conditional assignment followed by a read may use the earlier cell's value.
+    cond_sources = ["x = 5", "if flag:\n    x = 10\nprint(x)"]
+    assert transform_fixup_multiple_definitions(cond_sources) == cond_sources
+
+    # Independent loop variables with no read outside the loop stay private.
+    loop_sources = [
+        "for i in range(5):\n    pass",
+        "for i in range(3):\n    print(i)",
+    ]
+    assert_sources_equal(
+        transform_fixup_multiple_definitions(loop_sources),
+        [
+            "for _i in range(5):\n    pass",
+            "for _i in range(3):\n    print(_i)",
+        ],
+    )

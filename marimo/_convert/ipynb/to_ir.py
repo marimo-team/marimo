@@ -261,6 +261,405 @@ def _fresh_name(
         index += 1
 
 
+def _extract_target_names(target: ast.AST) -> list[str]:
+    """Return variable names bound by an assignment target."""
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        names: list[str] = []
+        for elt in target.elts:
+            names.extend(_extract_target_names(elt))
+        return names
+    if isinstance(target, ast.Starred):
+        return _extract_target_names(target.value)
+    return []
+
+
+def _extract_pattern_names(pattern: ast.pattern) -> list[str]:
+    """Return variable names bound by a match pattern."""
+    names: list[str] = []
+    if isinstance(pattern, (ast.MatchAs, ast.MatchStar)):
+        if pattern.name is not None:
+            names.append(pattern.name)
+    elif isinstance(pattern, ast.MatchMapping):
+        if pattern.rest is not None:
+            names.append(pattern.rest)
+    for child in ast.iter_child_nodes(pattern):
+        if isinstance(child, ast.pattern):
+            names.extend(_extract_pattern_names(child))
+    return names
+
+
+def _analyze_cell_redefinitions(
+    tree: ast.Module, candidate_names: set[str]
+) -> tuple[set[str], list[str]]:
+    """Analyze module-level control flow for prior-cell reads and carry-in needs.
+
+    Returns `(may_read_prior, carry_in)` for names in `candidate_names`:
+    - `may_read_prior`: names that may read an earlier cell's binding
+      (including augmented assignments or loads after a non-definite write).
+    - `carry_in`: names in source order that are written inside a loop or
+      non-exhaustive control-flow block before being definitely assigned at
+      top level, so the cell needs `name_1 = prev_name` before executing.
+    """
+    may_read_prior: set[str] = set()
+    carry_in: list[str] = []
+    carry_in_set: set[str] = set()
+
+    def record_carry_in(name: str) -> None:
+        if name in candidate_names and name not in carry_in_set:
+            carry_in_set.add(name)
+            carry_in.append(name)
+
+    def collect_expr(
+        node: ast.AST,
+        defined: set[str],
+        *,
+        conditional: bool = False,
+        shadowed: frozenset[str] = frozenset(),
+    ) -> list[str]:
+        """Visit an expression, recording reads and returning walrus writes."""
+        writes: list[str] = []
+        if isinstance(node, ast.Name):
+            if (
+                isinstance(node.ctx, ast.Load)
+                and node.id in candidate_names
+                and node.id not in defined
+                and node.id not in shadowed
+            ):
+                may_read_prior.add(node.id)
+        elif isinstance(node, ast.NamedExpr):
+            writes.extend(
+                collect_expr(
+                    node.value,
+                    defined,
+                    conditional=conditional,
+                    shadowed=shadowed,
+                )
+            )
+            name = node.target.id
+            writes.append(name)
+            if conditional and name not in defined:
+                record_carry_in(name)
+            elif not conditional:
+                defined.add(name)
+        elif isinstance(node, ast.Lambda):
+            args = node.args
+            params = {
+                a.arg
+                for a in (
+                    *args.posonlyargs,
+                    *args.args,
+                    *args.kwonlyargs,
+                )
+            }
+            if args.vararg:
+                params.add(args.vararg.arg)
+            if args.kwarg:
+                params.add(args.kwarg.arg)
+            for default in (
+                *args.defaults,
+                *(d for d in args.kw_defaults if d),
+            ):
+                writes.extend(
+                    collect_expr(
+                        default,
+                        defined,
+                        conditional=conditional,
+                        shadowed=shadowed,
+                    )
+                )
+            collect_expr(
+                node.body,
+                defined,
+                conditional=True,
+                shadowed=shadowed | params,
+            )
+        elif isinstance(
+            node,
+            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
+        ):
+            inner_shadowed = set(shadowed)
+            for idx, gen in enumerate(node.generators):
+                writes.extend(
+                    collect_expr(
+                        gen.iter,
+                        defined,
+                        conditional=conditional or idx > 0,
+                        shadowed=frozenset(inner_shadowed),
+                    )
+                )
+                inner_shadowed.update(_extract_target_names(gen.target))
+                for if_clause in gen.ifs:
+                    writes.extend(
+                        collect_expr(
+                            if_clause,
+                            defined,
+                            conditional=True,
+                            shadowed=frozenset(inner_shadowed),
+                        )
+                    )
+            if isinstance(node, ast.DictComp):
+                writes.extend(
+                    collect_expr(
+                        node.key,
+                        defined,
+                        conditional=True,
+                        shadowed=frozenset(inner_shadowed),
+                    )
+                )
+                writes.extend(
+                    collect_expr(
+                        node.value,
+                        defined,
+                        conditional=True,
+                        shadowed=frozenset(inner_shadowed),
+                    )
+                )
+            else:
+                writes.extend(
+                    collect_expr(
+                        node.elt,
+                        defined,
+                        conditional=True,
+                        shadowed=frozenset(inner_shadowed),
+                    )
+                )
+        elif isinstance(node, ast.BoolOp):
+            for idx, val in enumerate(node.values):
+                writes.extend(
+                    collect_expr(
+                        val,
+                        defined,
+                        conditional=conditional or idx > 0,
+                        shadowed=shadowed,
+                    )
+                )
+        elif isinstance(node, ast.IfExp):
+            writes.extend(
+                collect_expr(
+                    node.test,
+                    defined,
+                    conditional=conditional,
+                    shadowed=shadowed,
+                )
+            )
+            writes.extend(
+                collect_expr(
+                    node.body, defined, conditional=True, shadowed=shadowed
+                )
+            )
+            writes.extend(
+                collect_expr(
+                    node.orelse, defined, conditional=True, shadowed=shadowed
+                )
+            )
+        else:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.expr):
+                    writes.extend(
+                        collect_expr(
+                            child,
+                            defined,
+                            conditional=conditional,
+                            shadowed=shadowed,
+                        )
+                    )
+        return writes
+
+    def analyze_stmts(
+        stmts: list[ast.stmt], defined: set[str]
+    ) -> tuple[set[str], list[str]]:
+        """Analyze a block, returning `(defined_after, all_writes_in_order)`."""
+        cur = set(defined)
+        all_writes: list[str] = []
+        deferred_loop_targets: list[str] = []
+
+        for stmt in stmts:
+            if isinstance(stmt, ast.Assign):
+                all_writes.extend(collect_expr(stmt.value, cur))
+                for target in stmt.targets:
+                    if not isinstance(
+                        target, (ast.Name, ast.Tuple, ast.List, ast.Starred)
+                    ):
+                        all_writes.extend(collect_expr(target, cur))
+                    names = _extract_target_names(target)
+                    all_writes.extend(names)
+                    cur.update(names)
+            elif isinstance(stmt, ast.AnnAssign):
+                if stmt.value is not None:
+                    all_writes.extend(collect_expr(stmt.value, cur))
+                    names = _extract_target_names(stmt.target)
+                    all_writes.extend(names)
+                    cur.update(names)
+            elif isinstance(stmt, ast.AugAssign):
+                all_writes.extend(collect_expr(stmt.value, cur))
+                if isinstance(stmt.target, ast.Name):
+                    name = stmt.target.id
+                    if name in candidate_names and name not in cur:
+                        may_read_prior.add(name)
+                    all_writes.append(name)
+                    cur.add(name)
+                else:
+                    all_writes.extend(collect_expr(stmt.target, cur))
+            elif isinstance(
+                stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
+                for dec in stmt.decorator_list:
+                    all_writes.extend(collect_expr(dec, cur))
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for default in (
+                        *stmt.args.defaults,
+                        *(d for d in stmt.args.kw_defaults if d),
+                    ):
+                        all_writes.extend(collect_expr(default, cur))
+                else:
+                    for base in stmt.bases:
+                        all_writes.extend(collect_expr(base, cur))
+                    for kw in stmt.keywords:
+                        all_writes.extend(collect_expr(kw.value, cur))
+                all_writes.append(stmt.name)
+                cur.add(stmt.name)
+            elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                for alias in stmt.names:
+                    name = alias.asname or alias.name.split(".")[0]
+                    if name != "*":
+                        all_writes.append(name)
+                        cur.add(name)
+            elif sys.version_info >= (3, 12) and isinstance(
+                stmt, ast.TypeAlias
+            ):
+                all_writes.append(stmt.name.id)
+                cur.add(stmt.name.id)
+            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                all_writes.extend(collect_expr(stmt.iter, cur))
+                target_names = _extract_target_names(stmt.target)
+                _, body_writes = analyze_stmts(
+                    stmt.body, cur | set(target_names)
+                )
+                _, orelse_writes = analyze_stmts(stmt.orelse, cur)
+                for w in target_names:
+                    if w not in cur:
+                        deferred_loop_targets.append(w)
+                for w in (*body_writes, *orelse_writes):
+                    if w not in cur:
+                        record_carry_in(w)
+                all_writes.extend(
+                    [*target_names, *body_writes, *orelse_writes]
+                )
+            elif isinstance(stmt, ast.While):
+                all_writes.extend(collect_expr(stmt.test, cur))
+                _, body_writes = analyze_stmts(stmt.body, cur)
+                _, orelse_writes = analyze_stmts(stmt.orelse, cur)
+                loop_writes = [*body_writes, *orelse_writes]
+                for w in loop_writes:
+                    if w not in cur:
+                        record_carry_in(w)
+                all_writes.extend(loop_writes)
+            elif isinstance(stmt, ast.If):
+                all_writes.extend(collect_expr(stmt.test, cur))
+                body_def, body_writes = analyze_stmts(stmt.body, cur)
+                else_def, else_writes = analyze_stmts(stmt.orelse, cur)
+                both_def = body_def & else_def
+                branch_writes = [*body_writes, *else_writes]
+                for w in branch_writes:
+                    if w not in both_def:
+                        record_carry_in(w)
+                all_writes.extend(branch_writes)
+                cur = both_def
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                inner = set(cur)
+                with_writes: list[str] = []
+                for item in stmt.items:
+                    all_writes.extend(collect_expr(item.context_expr, inner))
+                    if item.optional_vars is not None:
+                        names = _extract_target_names(item.optional_vars)
+                        with_writes.extend(names)
+                        inner.update(names)
+                _, body_writes = analyze_stmts(stmt.body, inner)
+                with_writes.extend(body_writes)
+                for w in with_writes:
+                    if w not in cur:
+                        record_carry_in(w)
+                all_writes.extend(with_writes)
+            elif isinstance(stmt, ast.Try) or (
+                sys.version_info >= (3, 11) and isinstance(stmt, ast.TryStar)
+            ):
+                body_def, body_writes = analyze_stmts(stmt.body, cur)
+                orelse_def, orelse_writes = analyze_stmts(
+                    stmt.orelse, body_def
+                )
+                handler_defs: list[set[str]] = []
+                handler_writes: list[str] = []
+                for handler in stmt.handlers:
+                    h_start = set(cur)
+                    if handler.name is not None:
+                        h_start.add(handler.name)
+                        handler_writes.append(handler.name)
+                    h_def, h_writes = analyze_stmts(handler.body, h_start)
+                    handler_defs.append(h_def)
+                    handler_writes.extend(h_writes)
+                after_try = orelse_def
+                for h_def in handler_defs:
+                    after_try = after_try & h_def
+                final_def, final_writes = analyze_stmts(
+                    stmt.finalbody, set(cur)
+                )
+                after_final = after_try | final_def
+                try_writes = [
+                    *body_writes,
+                    *orelse_writes,
+                    *handler_writes,
+                    *final_writes,
+                ]
+                for w in try_writes:
+                    if w not in after_final:
+                        record_carry_in(w)
+                all_writes.extend(try_writes)
+                cur = after_final
+            elif isinstance(stmt, ast.Match):
+                all_writes.extend(collect_expr(stmt.subject, cur))
+                case_writes: list[str] = []
+                case_defs: list[set[str]] = []
+                has_wildcard = False
+                for case in stmt.cases:
+                    pat_names = _extract_pattern_names(case.pattern)
+                    c_start = cur | set(pat_names)
+                    if case.guard is not None:
+                        case_writes.extend(collect_expr(case.guard, c_start))
+                    elif (
+                        isinstance(case.pattern, ast.MatchAs)
+                        and case.pattern.pattern is None
+                    ):
+                        has_wildcard = True
+                    c_def, c_writes = analyze_stmts(case.body, c_start)
+                    case_defs.append(c_def)
+                    case_writes.extend([*pat_names, *c_writes])
+                after_match = (
+                    set.intersection(*case_defs)
+                    if has_wildcard and case_defs
+                    else set(cur)
+                )
+                for w in case_writes:
+                    if w not in after_match:
+                        record_carry_in(w)
+                all_writes.extend(case_writes)
+                cur = after_match
+            else:
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.expr):
+                        all_writes.extend(collect_expr(child, cur))
+
+        for w in deferred_loop_targets:
+            if w in may_read_prior:
+                record_carry_in(w)
+
+        return cur, all_writes
+
+    analyze_stmts(tree.body, set())
+    return may_read_prior, carry_in
+
+
 def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
     """
     Fixup multiple definitions of the same name in different cells,
@@ -286,10 +685,23 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
         return sources
 
     global_writes = _notebook_global_writes(sources)
+    prior_reads: set[str] = set()
+    for i, source in enumerate(sources):
+        if i == 0:
+            continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        cell_prior_reads, _ = _analyze_cell_redefinitions(
+            tree, multiply_defined_names
+        )
+        prior_reads.update(cell_prior_reads)
+
     name_transformations: dict[str, str] = {}
     reserved = {f"_{name}" for name in multiply_defined_names}
     for name in multiply_defined_names:
-        if name in global_writes:
+        if name in global_writes or name in prior_reads:
             continue
         if name.startswith("_") or graph.get_referring_cells(
             name, language="python"
@@ -1284,7 +1696,13 @@ class PrivateRenamer(Renamer):
         return self._mapping.get(name, name)
 
 
-def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
+def _rename_in_scope(
+    source: str,
+    cell_idx: int,
+    renamer: Renamer,
+    *,
+    carry_in_names: list[str] | None = None,
+) -> str:
     """Rename top-level names in `source`. Inner scopes that rebind a name
     are left alone.
 
@@ -1295,6 +1713,24 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
         tree = ast.parse(source)
     except SyntaxError:
         return source
+
+    if carry_in_names:
+        insert_at = 0
+        while (
+            insert_at < len(tree.body)
+            and isinstance(tree.body[insert_at], ast.ImportFrom)
+            and tree.body[insert_at].module == "__future__"
+        ):
+            insert_at += 1
+        for offset, name in enumerate(carry_in_names):
+            tree.body.insert(
+                insert_at + offset,
+                ast.Assign(
+                    targets=[ast.Name(id=name, ctx=ast.Store())],
+                    value=ast.Name(id=name, ctx=ast.Load()),
+                ),
+            )
+        ast.fix_missing_locations(tree)
 
     def on_def(node: NamedNode, name: str, block_stack: list[Block]) -> None:
         # NB. a load that resolves to a definition also arrives here. Rename
@@ -1487,10 +1923,26 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     sources = _transform_aug_assign(sources)
 
     name_mappings = create_name_mappings(duplicates, set(definitions.keys()))
-    return [
-        _rename_in_scope(source, cell_idx, Renamer(name_mappings))
-        for cell_idx, source in enumerate(sources)
-    ]
+    renamed_sources: list[str] = []
+    for cell_idx, source in enumerate(sources):
+        carry_in: list[str] = []
+        cell_names = set(name_mappings.get(cell_idx, ()))
+        if cell_names:
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                pass
+            else:
+                _, carry_in = _analyze_cell_redefinitions(tree, cell_names)
+        renamed_sources.append(
+            _rename_in_scope(
+                source,
+                cell_idx,
+                Renamer(name_mappings),
+                carry_in_names=carry_in,
+            )
+        )
+    return renamed_sources
 
 
 def bind_cell_metadata(
