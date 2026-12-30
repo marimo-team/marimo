@@ -3,13 +3,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pytest
 
 from marimo._runtime.commands import ExecuteCellCommand
+from marimo._save.stubs.lazy_stub import BLOB_SERIALIZERS
 from marimo._types.ids import CellId_t
 from tests._runtime._helpers.session import mocked_kernel_session
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def command(cell_id: int, code: str) -> ExecuteCellCommand:
@@ -114,3 +119,102 @@ async def test_valid_python_arguments_remain_callable(
             ]
         )
         assert tk.kernel.globals.get("result") == expected
+
+
+_FRAME = "_partners = pl.DataFrame({'type': [*_types, 'Z']})"
+
+
+@pytest.mark.requires("polars")
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "_unrelated = other + 1\n_types = chosen\n" + _FRAME,
+        "_types, _ignored = chosen, other\n" + _FRAME,
+        "for _types, _ignored in [(chosen, other)]:\n    pass\n" + _FRAME,
+        "if chosen == ['A']:\n    _types = ['A']\nelse:\n    _types = ['B']\n"
+        + _FRAME,
+        (
+            "if chosen == ['A']:\n    _partners = pl.DataFrame({'type': ['A', 'Z']})\n"
+            "else:\n    _partners = pl.DataFrame({'type': ['B', 'Z']})"
+        ),
+        "_partners, _ignored = pl.DataFrame({'type': [*chosen, 'Z']}), other",
+        "for _partners, _ignored in [(pl.DataFrame({'type': [*chosen, 'Z']}), other)]:\n    pass",
+        "_partners = pl.DataFrame({'type': [*chosen, 'Z'], 'weight': [1., 2.]})",
+        "_partners = pl.DataFrame({'type': [*chosen, 'Z']}, schema={'type': pl.Object})",
+        "_partners = pl.LazyFrame({'type': [*chosen, 'Z']})",
+        (
+            "_selection = chosen\n"
+            "if _selection == ['A']:\n    _partners = pl.DataFrame({'type': ['A', 'Z']}, schema={'type': pl.Object})\n"
+            "else:\n    _partners = pl.DataFrame({'type': ['B', 'Z']}, schema={'type': pl.Object})"
+        ),
+    ],
+    ids=[
+        "independent",
+        "unpacking",
+        "loop",
+        "conditional",
+        "frame-conditional",
+        "frame-unpacking",
+        "frame-loop",
+        "direct",
+        "object",
+        "lazy",
+        "object-conditional",
+    ],
+)
+async def test_persistent_cache_same_cell_dataframe(
+    tmp_path: Path, definition: str
+) -> None:
+    await _check_frame_cache(tmp_path, definition)
+
+
+@pytest.mark.requires("polars")
+@pytest.mark.parametrize("limit", ["_MAX_FRAME_BYTES", "_MAX_FRAME_CELLS"])
+async def test_large_frame_uses_inputs_without_ipc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    monkeypatch.setattr(f"marimo._save.hash.{limit}", 1)
+    serialize = Mock(wraps=BLOB_SERIALIZERS["arrow"])
+    monkeypatch.setitem(BLOB_SERIALIZERS, "arrow", serialize)
+    await _check_frame_cache(
+        tmp_path,
+        "_partners = pl.DataFrame({'type': [*chosen, 'Z'], 'weight': [1., 2.]})",
+    )
+    serialize.assert_not_called()
+
+
+async def _check_frame_cache(tmp_path: Path, definition: str) -> None:
+    results = []
+    for chosen, other, edit in [
+        ("A", 1, ""),
+        ("B", 1, ""),
+        ("B", 2, ""),
+        ("B", 2, ""),
+        ("B", 2, "_partners = _partners.clone()\n"),
+    ]:
+        with mocked_kernel_session() as tk:
+            await tk.kernel.run(
+                [
+                    command(0, "import marimo as mo\nimport polars as pl"),
+                    command(1, f"chosen = [{chosen!r}]"),
+                    command(2, f"other = {other}"),
+                    command(
+                        3,
+                        "_unused = other\n"
+                        f"{definition}\n{edit}"
+                        f"with mo.persistent_cache('partners', save_path={str(tmp_path)!r}) as cache:\n"
+                        "    seen = (_partners.collect() if isinstance(_partners, pl.LazyFrame) "
+                        "else _partners)['type'].to_list()",
+                    ),
+                ]
+            )
+            glbls = tk.kernel.globals
+            results.append((glbls["seen"], glbls["cache"].hit))
+
+    assert results == [
+        (["A", "Z"], False),
+        (["B", "Z"], False),
+        (["B", "Z"], True),
+        (["B", "Z"], True),
+        (["B", "Z"], False),
+    ]
