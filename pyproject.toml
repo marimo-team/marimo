@@ -145,8 +145,8 @@ dev = [
     "sqlglot>=30.23.0; python_version >= '3.15'",
     # Stubs for optional dataframe backends
     "pyarrow-stubs",
-    # For linting
-    "ruff>=0.16.6",
+    # Ruff 0.17.8 requires migrating noqa comments in preview mode.
+    "ruff>=0.16.6,<0.17.8",
     # For AI
     "pydantic-ai-slim[openai]>=2.34.0,<3.0.0",
 ]
@@ -237,7 +237,8 @@ test-optional = [
     "jupytext>=1.17.2",
     # For standard scientific computing/ ML
     # flax 0.10 requires jax>=0.4.27, so keep the floors compatible.
-    "jax>=0.4.27; python_version == '3.12'",
+    # Flax 0.12.12 imports jax._src.tree_util._registry, removed in JAX 0.12.2.
+    "jax>=0.4.27,<0.12.2; python_version == '3.12'",
     "flax>=0.10.0; python_version == '3.12'",
     "torch>=2.4.0; python_version == '3.12'",
     "scikit-bio>=0.6.3; python_version == '3.12'",
@@ -290,7 +291,7 @@ typecheck = [
 
 docs = [
     "marimo_docs",
-    "ruff>=0.16.6",
+    "ruff>=0.16.6,<0.17.8",
     "mkdocs>=1.6.1",
     # `mkdocs serve` silently loses live reload on click 8.3.x: MkDocs declares
     # --no-livereload/--livereload as a feature switch group, and click 8.3
