@@ -303,7 +303,7 @@ def to_item(
     value: Any | None,
     var_name: str = "",
     loader: str | None = None,
-    hash: str | None = "",  # noqa: A002
+    hash: str | None = "",  # ruff: ignore[builtin-parameter-shadowing]
 ) -> Item:
     if value is None:
         return Item()

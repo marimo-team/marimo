@@ -34,7 +34,7 @@ def test_surfaces_worker_failure(
         serve_forever=Mock(side_effect=serve),
         shutdown=Mock(side_effect=shutdown_error),
     )
-    with pytest.raises(type(failure)) as exc:  # noqa: PT012
+    with pytest.raises(type(failure)) as exc:  # ruff: ignore[pytest-raises-with-multiple-statements]
         with serve_in_thread(server):
             assert started.wait(timeout=5)
             assert worker is not None

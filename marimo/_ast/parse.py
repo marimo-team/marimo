@@ -432,7 +432,7 @@ class Extractor:
                 "function": FunctionCell,
                 "class_definition": ClassCell,
             }
-            cell_type = cell_types.get(attribute, None)
+            cell_type = cell_types.get(attribute)
             if cell_type is not None:
                 code_result = self.extract_from_code(node)
                 violations.extend(code_result.violations)

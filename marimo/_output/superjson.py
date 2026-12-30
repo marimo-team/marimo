@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 
-class SuperJson:  # noqa: B903
+class SuperJson:  # ruff: ignore[class-as-data-structure]
     """
     This class bypasses the default msgspec encoder for the data provided and instead serializes
     the result to something that is more human readable and not information-lossy.

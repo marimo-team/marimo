@@ -308,7 +308,7 @@ def test_audio_numpy_silence(channels: int, normalize: bool) -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Failing on Windows CI")
 async def test_audio_local_file(k: Kernel, exec_req: ExecReqProvider) -> None:
-    with open(__file__, encoding="utf-8") as f:  # noqa: ASYNC230
+    with open(__file__, encoding="utf-8") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         await k.run(
             [
                 exec_req.get(

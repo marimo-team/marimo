@@ -103,7 +103,7 @@ async def async_expand_file_patterns(
                 # starts a thread for each match and doubles the time.
                 for match in glob.iglob(pattern, recursive=True):
                     file_path = Path(match)
-                    if file_path not in seen and os.path.isfile(match):  # noqa: ASYNC240
+                    if file_path not in seen and os.path.isfile(match):  # ruff: ignore[blocking-path-call-in-async-function]
                         seen.add(file_path)
                         yield file_path
             else:

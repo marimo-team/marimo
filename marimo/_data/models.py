@@ -1,7 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta  # noqa: TC003
+from datetime import date, datetime, time, timedelta  # ruff: ignore[typing-only-standard-library-import]
 from typing import TYPE_CHECKING, Any, Literal
 
 import msgspec

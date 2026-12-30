@@ -67,7 +67,7 @@ class Breakpoints(api.Handlers):
 
 
 @contextmanager
-def open(  # noqa: A001
+def open(  # ruff: ignore[builtin-variable-shadowing]
     scope: NotebookScope[api.Breakpoints],
 ) -> Iterator[Breakpoints]:
     """Serve calls with one handler across this notebook's runtime changes."""

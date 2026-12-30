@@ -614,9 +614,9 @@ class TestEventAwareExtension:
     def test_properties_raise_when_detached(self) -> None:
         ext = EventAwareExtension()
         with pytest.raises(RuntimeError):
-            ext.session  # noqa: B018
+            ext.session  # ruff: ignore[useless-expression]
         with pytest.raises(RuntimeError):
-            ext.event_bus  # noqa: B018
+            ext.event_bus  # ruff: ignore[useless-expression]
 
     def test_detach_without_attach_is_safe(self) -> None:
         ext = EventAwareExtension()

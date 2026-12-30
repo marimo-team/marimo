@@ -266,7 +266,7 @@ class PackageManager(abc.ABC):
 
     def dependency_tree(
         self,
-        filename: str | None = None,  # noqa: ARG002
+        filename: str | None = None,  # ruff: ignore[unused-method-parameter]
     ) -> DependencyTreeNode | None:
         """Get dependency tree for the current environment or script.
 

@@ -134,7 +134,7 @@ def is_cloudpath(path: Path) -> bool:
         return False
 
     try:
-        from cloudpathlib import CloudPath  # type: ignore[import-not-found] # noqa: I001
+        from cloudpathlib import CloudPath  # type: ignore[import-not-found] # ruff: ignore[unsorted-imports]
 
         return isinstance(path, CloudPath)
     except ImportError:

@@ -179,7 +179,7 @@ async def open_browser(app: Starlette) -> AsyncIterator[None]:
 
     async def launch_when_listening() -> None:
         # Uvicorn binds the listener after all ASGI startup hooks finish.
-        while not server.started:  # noqa: ASYNC110 (Uvicorn exposes no readiness event)
+        while not server.started:  # ruff: ignore[async-busy-wait] (Uvicorn exposes no readiness event)
             await asyncio.sleep(0.02)
         if not server.should_exit:
             # Desktop browser discovery can block even during shutdown.

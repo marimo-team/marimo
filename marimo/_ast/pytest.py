@@ -541,7 +541,7 @@ def build_test_class(
                 break
 
     def hook(var: str) -> Callable[..., Any] | type[MarimoTest]:
-        test = tests.get(var, None)
+        test = tests.get(var)
         if test is None:
 
             def fails(*args: Any, **kwargs: Any) -> NoReturn:

@@ -29,13 +29,13 @@ from marimo._utils.mime import guess_mime_type
 
 if TYPE_CHECKING:
     from fsspec import (  # type: ignore[import-untyped]
-        AbstractFileSystem,  # noqa: F401
+        AbstractFileSystem,  # ruff: ignore[unused-import]
     )
     from obstore import ObjectMeta
     from obstore.store import (
         AzureConfig,
         GCSConfig,
-        ObjectStore,  # noqa: F401
+        ObjectStore,  # ruff: ignore[unused-import]
         S3Config,
     )
 

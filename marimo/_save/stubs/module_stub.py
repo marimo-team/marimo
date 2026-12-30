@@ -43,7 +43,7 @@ class ModuleStub:
     def __init__(
         self,
         module: Any,
-        hash: str = "",  # noqa: A002
+        hash: str = "",  # ruff: ignore[builtin-parameter-shadowing]
         version: str = "",
     ) -> None:
         self.name = module.__name__

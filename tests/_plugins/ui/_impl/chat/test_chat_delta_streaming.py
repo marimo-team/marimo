@@ -289,7 +289,7 @@ class TestStreamingWithChatModels:
 
         async def custom_model(
             messages: list[ChatMessage],
-            config: dict[str, Any],  # noqa: ARG001
+            config: dict[str, Any],  # ruff: ignore[unused-function-parameter]
         ) -> AsyncGenerator[str, None]:
             """Custom model that yields deltas."""
             user_msg = messages[-1].content

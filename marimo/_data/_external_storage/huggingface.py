@@ -27,7 +27,7 @@ from marimo._utils.mime import guess_mime_type
 from marimo._utils.typing import override
 
 if TYPE_CHECKING:
-    from huggingface_hub import BucketFile, HfApi  # noqa: F401
+    from huggingface_hub import BucketFile, HfApi  # ruff: ignore[unused-import]
     from huggingface_hub.hf_api import LastCommitInfo
 
 LOGGER = _loggers.marimo_logger()

@@ -1,1 +1,1 @@
-import reload_data.c  # noqa:F401
+import reload_data.c  # ruff: ignore[unused-import]

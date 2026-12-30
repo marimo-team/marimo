@@ -2,7 +2,7 @@
 # Stub classes here conform to the ExecutionLifecycle / Executor
 # Protocols, so they take `cell` / `glbls` even when the test body
 # doesn't use them.
-# ruff: noqa: ARG001, ARG002
+# ruff: file-ignore[unused-function-parameter, unused-method-parameter]
 """Tests for the Evaluator + ExecutionLifecycle composition.
 
 Covers setup chain order, Skip termination, teardown reverse order,

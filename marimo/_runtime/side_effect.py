@@ -68,7 +68,7 @@ class CellHash(CellLifecycleItem):
         the object is enough for side effect tracking.
         """
 
-    def dispose(self, context: RuntimeContext, deletion: bool) -> bool:  # noqa: ARG002
+    def dispose(self, context: RuntimeContext, deletion: bool) -> bool:  # ruff: ignore[unused-method-parameter]
         """Clean up and mark the object for deletion"""
         # Side effects can always be disposed since they are just a cell level
         # marker that some event has occurred.

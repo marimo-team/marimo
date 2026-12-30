@@ -20,7 +20,7 @@ LOGGER = _loggers.marimo_logger()
 
 
 def get_app_from_scope(scope: dict[str, Any]) -> App | None:
-    app = scope.get("app", None)
+    app = scope.get("app")
     if not isinstance(app, App):
         LOGGER.warning(
             "The scope does not contain a valid 'app' instance. "

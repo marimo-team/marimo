@@ -288,7 +288,7 @@ class TestStringifyVariableValue:
 
         class Broken:
             def __str__(self) -> str:
-                raise BaseException("boom")  # noqa: TRY002
+                raise BaseException("boom")  # ruff: ignore[raise-exception-or-base-exception]
 
         result = _stringify_variable_value(Broken())
         # get_variable_preview falls back to repr() which returns "<Broken object at ...>"
@@ -413,7 +413,7 @@ class TestCreateVariableValue:
         class BrokenType:
             @property
             def __class__(self):
-                raise Exception("boom")  # noqa: TRY002
+                raise Exception("boom")  # ruff: ignore[raise-exception-or-base-exception]
 
         # type() builtin doesn't use the __class__ property, so this doesn't raise
         vv = create_variable_value("broken", BrokenType())
@@ -426,7 +426,7 @@ class TestCreateVariableValue:
 
         class BrokenStr:
             def __str__(self) -> str:
-                raise BaseException("boom")  # noqa: TRY002
+                raise BaseException("boom")  # ruff: ignore[raise-exception-or-base-exception]
 
         vv = create_variable_value("broken", BrokenStr())
         assert vv.name == "broken"

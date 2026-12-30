@@ -413,7 +413,7 @@ class ModuleReloader:
             # materialize the module keys, since we'll be reloading while
             # iterating
             for modname in list(modules.keys()):
-                m = modules.get(modname, None)
+                m = modules.get(modname)
                 if m is None:
                     continue
                 # Classify (memoized via `_skip`). The hot path uses the

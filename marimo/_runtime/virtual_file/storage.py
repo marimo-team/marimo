@@ -275,7 +275,7 @@ class VirtualFileStorageManager:
     _instance: VirtualFileStorageManager | None = None
     _storage: VirtualFileStorage | None = None
 
-    def __new__(cls) -> VirtualFileStorageManager:  # noqa: PYI034
+    def __new__(cls) -> VirtualFileStorageManager:  # ruff: ignore[non-self-return-type]
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance

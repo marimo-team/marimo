@@ -2692,7 +2692,7 @@ class TestSetLiteralDeterminism:
 
         def fn(x: object) -> bool:
             # Keep the singleton set: this test inspects its frozenset constant.
-            return x in {"A"}  # noqa: FURB171
+            return x in {"A"}  # ruff: ignore[single-item-membership-test]
 
         code = fn.__code__
         singleton = next(c for c in code.co_consts if isinstance(c, frozenset))

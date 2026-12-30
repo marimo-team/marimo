@@ -98,7 +98,7 @@ def _add_output_to_buffer(
     outputs_buffered_per_cell: dict[CellId_t, list[ConsoleMsg]],
 ) -> None:
     cell_id = console_output.cell_id
-    buffer = outputs_buffered_per_cell.get(cell_id, None)
+    buffer = outputs_buffered_per_cell.get(cell_id)
     if buffer and _can_merge_outputs(buffer[-1], console_output):
         buffer[-1].data += console_output.data
     elif buffer:

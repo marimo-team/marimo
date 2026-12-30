@@ -125,8 +125,7 @@ class KernelRequestHandlers:
             and parent.active
             and (
                 parent.owner is owner
-                or scheduler is not None
-                and scheduler.owns_task(owner)
+                or (scheduler is not None and scheduler.owns_task(owner))
             )
         ):
             cycle, nested = parent, True

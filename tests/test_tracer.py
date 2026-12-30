@@ -32,7 +32,7 @@ class TestSetTracerProvider:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         try:
-            import opentelemetry.exporter.otlp.proto.http.trace_exporter  # noqa: F401
+            import opentelemetry.exporter.otlp.proto.http.trace_exporter  # ruff: ignore[unused-import]
         except ImportError:
             pytest.skip("opentelemetry-exporter-otlp-proto-http not installed")
 
@@ -66,7 +66,7 @@ class TestSetTracerProvider:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         try:
-            import opentelemetry.exporter.otlp.proto.http.trace_exporter  # noqa: F401
+            import opentelemetry.exporter.otlp.proto.http.trace_exporter  # ruff: ignore[unused-import]
         except ImportError:
             pytest.skip("opentelemetry-exporter-otlp-proto-http not installed")
 
@@ -98,7 +98,7 @@ class TestSetTracerProvider:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         try:
-            import opentelemetry.exporter.otlp.proto.grpc.trace_exporter  # noqa: F401
+            import opentelemetry.exporter.otlp.proto.grpc.trace_exporter  # ruff: ignore[unused-import]
         except ImportError:
             pytest.skip("opentelemetry-exporter-otlp-proto-grpc not installed")
 

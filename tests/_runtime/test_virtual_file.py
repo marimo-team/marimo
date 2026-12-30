@@ -323,7 +323,7 @@ async def test_virtual_file_empty_buffer(
 
 
 def test_any_data_with_context_but_no_cell_raises(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     # A runtime context is installed but no cell is running, as on a plain
     # thread that restored the kernel's context. Nothing can dispose
@@ -494,7 +494,7 @@ async def test_vfile_from_task_resumed_in_another_cell_is_owned_by_spawner(
 
 
 def test_virtual_file_registry_shared_inmemory_storage(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     ctx = get_context()
 
@@ -553,7 +553,7 @@ def test_virtual_file_registry_shared_shared_memory_storage() -> None:
 
 
 def test_create_and_register_with_context(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     ctx = get_context()
     assert len(ctx.virtual_file_registry.registry) == 0
@@ -578,7 +578,7 @@ def test_create_and_register_without_context() -> None:
 
 
 def test_create_and_register_empty_buffer_uses_data_url(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     ctx = get_context()
     registry_size_before = len(ctx.virtual_file_registry.registry)
@@ -603,7 +603,7 @@ def test_create_and_register_empty_buffer_without_context() -> None:
 
 
 def test_create_and_register_virtual_files_not_supported(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     ctx = get_context()
     ctx.virtual_files_supported = False
@@ -619,7 +619,7 @@ def test_create_and_register_virtual_files_not_supported(
 
 
 def test_create_and_register_preserves_extension(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     for ext in ("pdf", "png", "csv"):
         vfile = VirtualFile.create_and_register(b"content", ext)
@@ -643,7 +643,7 @@ def test_virtual_file_allocation_failure(
 
 
 def test_virtual_file_retries_shared_memory_collision(
-    run_mode_kernel: MockedKernel,  # noqa: ARG001
+    run_mode_kernel: MockedKernel,  # ruff: ignore[unused-function-parameter]
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry = get_context().virtual_file_registry

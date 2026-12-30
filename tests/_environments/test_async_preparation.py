@@ -67,7 +67,7 @@ async def test_cancelled_preparation_releases_carrier(
 ) -> None:
     import psutil
 
-    original = markdown.read_text()  # noqa: ASYNC240
+    original = markdown.read_text()  # ruff: ignore[blocking-path-call-in-async-function]
     ready = asyncio.Event()
     command: dict[str, str | int] = {}
 
@@ -84,13 +84,13 @@ async def test_cancelled_preparation_releases_carrier(
     try:
         await asyncio.wait_for(ready.wait(), timeout=5)
         carrier = Path(str(command["source"]))
-        assert carrier.exists()  # noqa: ASYNC240
+        assert carrier.exists()  # ruff: ignore[blocking-path-call-in-async-function]
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(asyncio.shield(task), timeout=5)
         assert not psutil.pid_exists(int(command["pid"]))
-        assert not carrier.exists()  # noqa: ASYNC240
-        assert markdown.read_text() == original  # noqa: ASYNC240
+        assert not carrier.exists()  # ruff: ignore[blocking-path-call-in-async-function]
+        assert markdown.read_text() == original  # ruff: ignore[blocking-path-call-in-async-function]
         assert sandbox.environment is None
     finally:
         task.cancel()
@@ -116,7 +116,7 @@ async def test_waiting_for_carrier_lock_is_cancellable(markdown: Path) -> None:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(asyncio.shield(task), timeout=2)
-            assert Path(owner.path).exists()  # noqa: ASYNC240
+            assert Path(owner.path).exists()  # ruff: ignore[blocking-path-call-in-async-function]
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

@@ -128,7 +128,7 @@ def _notebook_to_markdown_export_document(
 
         if cell_impl:
             # Markdown that starts a column is forced to code.
-            column = attributes.get("column", None)
+            column = attributes.get("column")
             if not column or column == "0":
                 markdown = get_markdown_from_cell(cell_impl, code)
                 # Unsanitized markdown is forced to code.

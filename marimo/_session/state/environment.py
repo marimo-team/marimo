@@ -26,8 +26,10 @@ def reduce_environment_state(
             operation_id: attempt
             for operation_id, attempt in operations.items()
             if isinstance(attempt.status, OperationRunning)
-            or attempt.action == "prepare"
-            and notification.action != "prepare"
+            or (
+                attempt.action == "prepare"
+                and notification.action != "prepare"
+            )
         }
     packages = dict(notification.packages)
     logs = dict(previous.logs) if previous is not None else {}

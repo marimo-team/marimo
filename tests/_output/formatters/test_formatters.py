@@ -192,7 +192,7 @@ def test_broken_formatter():
 
     def _format(cls: _ClsForBrokenFormatter) -> tuple[KnownMimeType, str]:
         del cls
-        raise BaseException("Broken Formatter")  # noqa: TRY002
+        raise BaseException("Broken Formatter")  # ruff: ignore[raise-exception-or-base-exception]
 
     formatter(_ClsForBrokenFormatter)(_format)
 
@@ -387,7 +387,7 @@ def test_repr_mimebundle_empty_include_fallback():
     """Test that _repr_mimebundle_ with empty include falls back."""
 
     class GraphvizLikeObject:
-        def _repr_mimebundle_(self, include=None, exclude=None):  # noqa: ARG002
+        def _repr_mimebundle_(self, include=None, exclude=None):  # ruff: ignore[unused-method-parameter]
             # Simulate graphviz (https://github.com/xflr6/graphviz) behavior: empty include means empty result
             if include is not None and len(include) == 0:
                 return {}

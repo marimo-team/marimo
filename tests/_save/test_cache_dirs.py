@@ -139,9 +139,7 @@ def test_resolve_relative_directory(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    assert resolve_cache_dirs(Path(".")) == [
-        Path.cwd() / "__marimo__" / "cache"
-    ]
+    assert resolve_cache_dirs(Path()) == [Path.cwd() / "__marimo__" / "cache"]
 
 
 def test_resolve_recursive_relative_directory(
@@ -150,7 +148,7 @@ def test_resolve_recursive_relative_directory(
     make_cache_dir(tmp_path, "notebooks")
     monkeypatch.chdir(tmp_path)
 
-    assert resolve_cache_dirs(Path("."), recursive=True) == [
+    assert resolve_cache_dirs(Path(), recursive=True) == [
         Path.cwd() / "notebooks" / "__marimo__" / "cache"
     ]
 
@@ -161,7 +159,7 @@ def test_resolve_relative_cache_directory(
     cache_dir = make_cache_dir(tmp_path, "notebooks")
     monkeypatch.chdir(cache_dir)
 
-    assert resolve_cache_dirs(Path(".")) == [Path.cwd()]
+    assert resolve_cache_dirs(Path()) == [Path.cwd()]
 
 
 @pytest.mark.skipif(

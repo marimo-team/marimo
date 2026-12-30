@@ -303,7 +303,7 @@ class DefaultTableManager(TableManager[JsonTableData]):
     def get_row_headers(self) -> FieldTypes:
         return []
 
-    @functools.lru_cache(maxsize=5)  # noqa: B019
+    @functools.lru_cache(maxsize=5)  # ruff: ignore[cached-instance-method]
     def calculate_top_k_rows(
         self, column: ColumnName, k: int
     ) -> list[tuple[Any, int]]:

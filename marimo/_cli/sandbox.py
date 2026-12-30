@@ -284,7 +284,7 @@ def get_marimo_dir() -> Path:
 
 def construct_uv_flags(
     pyproject: PyProjectReader,
-    temp_file: "tempfile._TemporaryFileWrapper[str]",  # noqa: UP037
+    temp_file: "tempfile._TemporaryFileWrapper[str]",  # ruff: ignore[quoted-annotation]
     additional_features: list[DepExtras],
     additional_deps: list[str],
     python_version_override: str | None = None,

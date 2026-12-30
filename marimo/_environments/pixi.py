@@ -396,7 +396,7 @@ async def ensure_marimo_async(
     if not should_add_marimo(path):
         return
     ensure_metadata_block(path)
-    absolute = os.path.abspath(path)  # noqa: ASYNC240
+    absolute = os.path.abspath(path)  # ruff: ignore[blocking-path-call-in-async-function]
     args = [
         require_pixi_bin(),
         "add",

@@ -26,7 +26,7 @@ if _platform == "emscripten":
 
     _ensure_wasm_runtime_bootstrapped()
 
-__all__ = [  # noqa: RUF022
+__all__ = [  # ruff: ignore[unsorted-dunder-all]
     # Core API
     "App",
     "Cell",

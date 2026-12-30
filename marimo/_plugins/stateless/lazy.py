@@ -84,7 +84,7 @@ class lazy(UIElement[bool, bool]):
         element: Callable[[], object]
         | object
         | Callable[[], Coroutine[None, None, object]],
-        show_loading_indicator: bool = False,  # noqa: ARG004
+        show_loading_indicator: bool = False,  # ruff: ignore[unused-static-method-parameter]
     ) -> Any:
         if is_non_interactive():
             resolved = _resolve_eagerly(element)

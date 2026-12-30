@@ -47,13 +47,13 @@ class TestNotebookWorkspace(unittest.TestCase):
         self.test_dir = tempfile.mkdtemp()
         # Keep file objects on self because tests use their `.name` paths
         # after setup; each handle is closed immediately after writing.
-        self.test_file1 = tempfile.NamedTemporaryFile(  # noqa: SIM115
+        self.test_file1 = tempfile.NamedTemporaryFile(  # ruff: ignore[open-file-without-context-manager]
             delete=False, dir=self.test_dir, suffix=".py"
         )
-        self.test_file2 = tempfile.NamedTemporaryFile(  # noqa: SIM115
+        self.test_file2 = tempfile.NamedTemporaryFile(  # ruff: ignore[open-file-without-context-manager]
             delete=False, dir=self.test_dir, suffix=".py"
         )
-        self.test_file_3 = tempfile.NamedTemporaryFile(  # noqa: SIM115
+        self.test_file_3 = tempfile.NamedTemporaryFile(  # ruff: ignore[open-file-without-context-manager]
             delete=False, dir=self.test_dir, suffix=".md"
         )
         # Write to the temporary files
@@ -67,7 +67,7 @@ class TestNotebookWorkspace(unittest.TestCase):
         # Create a nested directory and file
         self.nested_dir = os.path.join(self.test_dir, "nested")
         os.mkdir(self.nested_dir)
-        self.nested_file = tempfile.NamedTemporaryFile(  # noqa: SIM115
+        self.nested_file = tempfile.NamedTemporaryFile(  # ruff: ignore[open-file-without-context-manager]
             delete=False, dir=self.nested_dir, suffix=".py"
         )
         self.nested_file.write(file_contents.encode())
@@ -500,7 +500,7 @@ class TestValidateInsideDirectory(unittest.TestCase):
     def test_relative_directory_absolute_filepath_inside(self):
         """Test: relative directory, absolute filepath, file inside directory"""
         os.chdir(self.test_dir)
-        directory = Path(".")
+        directory = Path()
         filepath = Path(self.test_file).resolve()
         # Should not raise
         PathValidator().validate_inside_directory(directory, filepath)
@@ -508,7 +508,7 @@ class TestValidateInsideDirectory(unittest.TestCase):
     def test_relative_directory_absolute_filepath_outside(self):
         """Test: relative directory, absolute filepath, file outside directory"""
         os.chdir(self.test_dir)
-        directory = Path(".")
+        directory = Path()
         filepath = Path(self.outside_file).resolve()
         with pytest.raises(HTTPException) as exc_info:
             PathValidator().validate_inside_directory(directory, filepath)
@@ -517,7 +517,7 @@ class TestValidateInsideDirectory(unittest.TestCase):
     def test_relative_directory_relative_filepath_inside(self):
         """Test: relative directory, relative filepath, file inside directory"""
         os.chdir(self.test_dir)
-        directory = Path(".")
+        directory = Path()
         filepath = Path("test.py")
         # Should not raise
         PathValidator().validate_inside_directory(directory, filepath)
@@ -525,7 +525,7 @@ class TestValidateInsideDirectory(unittest.TestCase):
     def test_relative_directory_relative_filepath_outside(self):
         """Test: relative directory, relative filepath, file outside directory"""
         os.chdir(self.outside_dir)
-        directory = Path(".")
+        directory = Path()
         # Try to access file in test_dir using relative path
         relative_path = os.path.relpath(self.test_file, self.outside_dir)
         filepath = Path(relative_path)
@@ -641,8 +641,8 @@ class TestValidateInsideDirectory(unittest.TestCase):
     def test_empty_paths(self):
         """Test: empty paths (Path("") resolves to ".")"""
         # Path("") resolves to ".", which is ambiguous
-        directory = Path("")
-        filepath = Path("")
+        directory = Path()
+        filepath = Path()
         with pytest.raises(HTTPException) as exc_info:
             PathValidator().validate_inside_directory(directory, filepath)
         assert exc_info.value.status_code == HTTPStatus.BAD_REQUEST

@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import cached_property
-from pathlib import Path  # noqa: TC003
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 from typing import Protocol
 
 from marimo._ast.app import InternalApp

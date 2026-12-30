@@ -118,7 +118,7 @@ async def run_python_subprocess(
     with _export_termination_signals():
         try:
             environment = await sync_notebook_async(
-                str(Path(notebook_path).resolve()),  # noqa: ASYNC240
+                str(Path(notebook_path).resolve()),  # ruff: ignore[blocking-path-call-in-async-function]
                 backend=backend,
             )
         except MissingScriptMetadataError:

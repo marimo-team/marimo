@@ -233,7 +233,7 @@ def test_structured_dtype_with_overlapping_fields() -> None:
         {"names": ["a", "b"], "formats": ["<i4", "<i4"], "offsets": [0, 2]}
     )
     with pytest.raises(ValueError):
-        overlapping.descr  # noqa: B018
+        overlapping.descr  # ruff: ignore[useless-expression]
     value = np.zeros(3, dtype=overlapping)
     assert data_to_buffer(value) != data_to_buffer(value.view(np.uint8))
 

@@ -27,7 +27,7 @@ from tests.conftest import ExecReqProvider
 
 
 def test_thread_constructed_off_cell_raises(
-    k: Kernel,  # noqa: ARG001
+    k: Kernel,  # ruff: ignore[unused-function-parameter]
 ) -> None:
     # A plain thread that restored the kernel's context has no cell that
     # can tell a mo.Thread to exit, so constructing one there is refused.
@@ -64,7 +64,7 @@ async def test_thread_set_global(k: Kernel, exec_req: ExecReqProvider) -> None:
 
     # thread run should be basically instantaneous, but sleep just in case ...
     assert not k.errors
-    time.sleep(0.01)  # noqa: ASYNC251
+    time.sleep(0.01)  # ruff: ignore[blocking-sleep-in-async-function]
     assert k.globals["value"] == 1
 
 
@@ -92,7 +92,7 @@ async def test_thread_has_own_stream(
 
     # thread run should be basically instantaneous, but sleep just in case ...
     assert not k.errors
-    time.sleep(0.01)  # noqa: ASYNC251
+    time.sleep(0.01)  # ruff: ignore[blocking-sleep-in-async-function]
     # thread gets its own context
     assert k.globals["thread_ctx"] != k.globals["ctx_main"]
     stream = k.globals["thread_ctx"].stream
@@ -163,7 +163,7 @@ async def test_thread_output_append(
 
     # thread run should be basically instantaneous, but sleep just in case ...
     assert not k.errors
-    time.sleep(0.01)  # noqa: ASYNC251
+    time.sleep(0.01)  # ruff: ignore[blocking-sleep-in-async-function]
     # The main thread should not have any output, but the new thread should
     cell_notifications = MockStream(k.globals["stream"]).cell_notifications
     for m in cell_notifications:
@@ -246,7 +246,7 @@ async def test_thread_print(k: Kernel, exec_req: ExecReqProvider) -> None:
 
     # thread run should be basically instantaneous, but sleep just in case ...
     assert not k.errors
-    time.sleep(0.01)  # noqa: ASYNC251
+    time.sleep(0.01)  # ruff: ignore[blocking-sleep-in-async-function]
     # The main thread should not have any output, but the new thread should
     stream = MockStream(k.globals["stream"])
     for m in stream.operations:
@@ -394,7 +394,7 @@ async def test_threads_share_output_list_with_parent(
     )
 
     assert not k.errors
-    time.sleep(0.01)  # noqa: ASYNC251
+    time.sleep(0.01)  # ruff: ignore[blocking-sleep-in-async-function]
 
     output_ids = k.globals["output_ids"]
     # All threads should share the same output list as the parent

@@ -484,9 +484,9 @@ def test_rename_with_edge_case_filenames(client: TestClient) -> None:
             assert response.json() == {"success": True}
 
             def _new_path_exists():
-                assert new_path.exists()  # noqa: B023
+                assert new_path.exists()  # ruff: ignore[function-uses-loop-variable]
                 # Ensure content is preserved and readable
-                content = new_path.read_text(encoding="utf-8")  # noqa: B023
+                content = new_path.read_text(encoding="utf-8")  # ruff: ignore[function-uses-loop-variable]
                 assert "import marimo" in content
 
             try_assert_n_times(5, _new_path_exists)

@@ -311,8 +311,8 @@ class TestPathValidator(unittest.TestCase):
         """Test that empty/ambiguous paths are rejected."""
         validator = PathValidator()
         # Path("") resolves to Path(".")
-        directory = Path(".")
-        filepath = Path(".")
+        directory = Path()
+        filepath = Path()
 
         with pytest.raises(HTTPException) as exc_info:
             validator.validate_inside_directory(directory, filepath)

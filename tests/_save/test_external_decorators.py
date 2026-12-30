@@ -130,7 +130,7 @@ class TestDecoratorImports:
         for module in list(sys.modules.keys()):
             if module.startswith("tests._save.external_decorators"):
                 del sys.modules[module]
-        import tests._save.external_decorators.transitive_imports  # noqa: F401
+        import tests._save.external_decorators.transitive_imports  # ruff: ignore[unused-import]
 
         k = lazy_kernel
         await k.run(

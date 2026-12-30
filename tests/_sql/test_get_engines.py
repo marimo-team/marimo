@@ -35,7 +35,7 @@ HAS_IBIS = DependencyManager.ibis.has()
 
 @pytest.mark.skipif(not HAS_SQLALCHEMY, reason="SQLAlchemy not installed")
 def test_engine_to_data_source_connection() -> None:
-    import sqlalchemy  # noqa: F401, needed for patching sqlalchemy.inspect
+    import sqlalchemy  # ruff: ignore[unused-import], needed for patching sqlalchemy.inspect
 
     # Test with DuckDB engine
     duckdb_engine = DuckDBEngine(None)

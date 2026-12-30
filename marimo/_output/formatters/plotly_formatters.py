@@ -50,7 +50,7 @@ class PlotlyFormatter(FormatterFactory):
             # browser.
             def patched_show(
                 self: plotly.graph_objects.Figure,
-                *args: Any,  # noqa: ARG001
+                *args: Any,  # ruff: ignore[unused-function-parameter]
                 **kwargs: Any,
             ) -> None:
                 # Extract config if provided

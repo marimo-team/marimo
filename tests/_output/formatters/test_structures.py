@@ -840,7 +840,7 @@ def test_function_like_objects_are_pretty_inspected() -> None:
     StructuresFormatter().register()
 
     # Regular function
-    def foo(x: int, y: str = "a") -> str:  # noqa: ARG001
+    def foo(x: int, y: str = "a") -> str:  # ruff: ignore[unused-function-parameter]
         return "ok"
 
     fmt = get_formatter(foo)
@@ -850,7 +850,7 @@ def test_function_like_objects_are_pretty_inspected() -> None:
     assert "function" in data or "def foo(" in data
 
     # Lambda
-    lam = lambda z: z  # noqa: E731
+    lam = lambda z: z  # ruff: ignore[lambda-assignment]
     fmt = get_formatter(lam)
     assert fmt is not None
     mime, data = fmt(lam)
@@ -903,7 +903,7 @@ def test_function_like_objects_use_repr_formatter_if_present() -> None:
 def test_function_like_objects_fallback_on_exception() -> None:
     # Build a callable that raises when inspected/signatured to force fallback
     class Boom:
-        def __call__(self, *args: object, **kwargs: object) -> None:  # noqa: ARG002
+        def __call__(self, *args: object, **kwargs: object) -> None:  # ruff: ignore[unused-method-parameter]
             return None
 
     b = Boom().__call__

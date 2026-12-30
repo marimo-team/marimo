@@ -781,7 +781,7 @@ class Notebook:
 
     def emit(
         self,
-        type: str,  # noqa: A002
+        type: str,  # ruff: ignore[builtin-parameter-shadowing]
         data: protocol.JsonValue,
         *,
         request_id: str | None = None,

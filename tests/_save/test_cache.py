@@ -384,8 +384,8 @@ class TestScriptCache:
             # fmt: off
             b = [2]
             if True:
-              with persistent_cache("if", _loader=_loader):  # noqa: E111
-                  b = [  # noqa: E111
+              with persistent_cache("if", _loader=_loader):  # ruff: ignore[indentation-with-invalid-multiple]
+                  b = [  # ruff: ignore[indentation-with-invalid-multiple]
                       7
                   ]
             # fmt: on
@@ -492,7 +492,7 @@ class TestScriptCache:
 
             _loader = MockLoader()
             # fmt: off
-            with persistent_cache("else", _loader=_loader): call(False)  # noqa: E701
+            with persistent_cache("else", _loader=_loader): call(False)  # ruff: ignore[multiple-statements-on-one-line-colon]
             # fmt: on
 
         with pytest.raises(BlockException):
@@ -2438,7 +2438,7 @@ class TestCacheDecorator:
         @app.cell
         def __(mo):
             # Keep this public name to exercise cache argument shadowing.
-            state, _set_state = mo.state(None)  # noqa: RUF059
+            state, _set_state = mo.state(None)  # ruff: ignore[unused-unpacked-variable]
 
             @mo.cache
             def g(state):
@@ -2491,7 +2491,7 @@ class TestCacheDecorator:
             state2, _set_state2 = mo.state(10)
 
             # Keep this public name to exercise global cell-name resolution.
-            state, _set_state = mo.state(100)  # noqa: RUF059
+            state, _set_state = mo.state(100)  # ruff: ignore[unused-unpacked-variable]
 
             @mo.cache
             def h(state):
@@ -2499,7 +2499,7 @@ class TestCacheDecorator:
 
                 def g():
                     # Exercise global lookup instead of capturing h's argument.
-                    global state  # noqa: PLW0602
+                    global state  # ruff: ignore[global-variable-not-assigned]
 
                     def f(state):
                         return x + state()
@@ -2563,7 +2563,7 @@ class TestCacheDecorator:
             state2, _set_state2 = mo.state(2)
 
             # Here as a var for shadowing
-            state, _set_state = mo.state(3)  # noqa: RUF059
+            state, _set_state = mo.state(3)  # ruff: ignore[unused-unpacked-variable]
 
             @mo.cache
             def g(state):

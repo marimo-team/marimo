@@ -21,8 +21,8 @@ mpl.use("Agg")  # Non-interactive backend for testing
 
 np = pytest.importorskip("numpy")
 
-import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.dates import date2num  # noqa: E402
+import matplotlib.pyplot as plt  # ruff: ignore[module-import-not-at-top-of-file]
+from matplotlib.dates import date2num  # ruff: ignore[module-import-not-at-top-of-file]
 
 # ============================================================================
 # Constructor tests

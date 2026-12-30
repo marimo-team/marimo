@@ -77,7 +77,7 @@ def broadcast(message: object, *, sender: str | None = None) -> str:
     return _publish(message, None, sender)
 
 
-def list() -> tuple[AgentInfo, ...]:  # noqa: A001
+def list() -> tuple[AgentInfo, ...]:  # ruff: ignore[builtin-variable-shadowing]
     """List distinct agents in current connection order.
 
     An empty tuple means no agents are connected. If the initial snapshot

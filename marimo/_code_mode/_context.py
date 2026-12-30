@@ -1520,7 +1520,7 @@ class AsyncCodeModeContext:
         if save_to is not None:
             # Screenshot writes are infrequent and small; a sync write
             # keeps the API simple without meaningful blocking cost.
-            Path(save_to).write_bytes(image)  # noqa: ASYNC240
+            Path(save_to).write_bytes(image)  # ruff: ignore[blocking-path-call-in-async-function]
 
         if as_data_url:
             return _ScreenshotDataUrl(_to_data_url(image))

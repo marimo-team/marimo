@@ -2,7 +2,7 @@
 # AUTO-GENERATED FILE — DO NOT EDIT.
 # Generated from packages/host-protocol.
 # Regenerate with `make host-protocol-codegen`.
-# ruff: noqa: TC003 - msgspec resolves annotations at runtime
+# ruff: file-ignore[typing-only-standard-library-import] - msgspec resolves annotations at runtime
 
 from __future__ import annotations
 
@@ -2040,4 +2040,4 @@ NotebookStreamEvent: TypeAlias = Annotated[
     Meta(description="Any event a notebook stream carries."),
 ]
 
-from marimo._core.protocol import api as api, events as events  # noqa: E402
+from marimo._core.protocol import api as api, events as events  # ruff: ignore[module-import-not-at-top-of-file]

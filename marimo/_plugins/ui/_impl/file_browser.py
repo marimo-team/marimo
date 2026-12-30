@@ -312,7 +312,7 @@ class file_browser(
         restrict_navigation: bool = True,
         value: str | Path | Sequence[str | Path] | None = None,
         *,
-        filter: str | re.Pattern[str] | Callable[[Path], bool] | None = None,  # noqa: A002
+        filter: str | re.Pattern[str] | Callable[[Path], bool] | None = None,  # ruff: ignore[builtin-parameter-shadowing]
         limit: int | None = None,
         label: str = "",
         on_change: Callable[[Sequence[FileBrowserFileInfo]], None]
