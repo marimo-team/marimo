@@ -4,7 +4,7 @@ import type {
   ContentBlock,
   ToolCallContent,
   ToolCallLocation,
-} from "@zed-industries/agent-client-protocol";
+} from "@agentclientprotocol/sdk";
 import {
   BotMessageSquareIcon,
   FileAudio2Icon,

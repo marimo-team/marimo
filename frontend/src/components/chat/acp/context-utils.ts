@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { ContentBlock } from "@zed-industries/agent-client-protocol";
+import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { FileUIPart } from "ai";
 import { getAIContextRegistry } from "@/core/ai/context/context";
 import { store } from "@/core/state/jotai";

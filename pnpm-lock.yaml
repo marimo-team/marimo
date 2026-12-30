@@ -163,6 +163,8 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@agentclientprotocol/sdk@0.4.9>zod': 4.6.7
+  '@codecov/bundler-plugin-core@2.0.1>zod': 4.6.7
   react: ^19.3.1
   react-dom: ^19.3.1
   vite: 8.3.7
@@ -205,6 +207,9 @@ importers:
 
   frontend:
     dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 0.4.9
+        version: 0.4.9
       '@ai-sdk/react':
         specifier: ^4.0.149
         version: 4.0.149(react@19.3.1)(zod@4.6.7)
@@ -406,9 +411,6 @@ importers:
       '@xterm/xterm':
         specifier: ^5.5.0
         version: 5.5.0
-      '@zed-industries/agent-client-protocol':
-        specifier: ^0.4.5
-        version: 0.4.5
       ai:
         specifier: ^7.0.145
         version: 7.0.145(zod@4.6.7)
@@ -4832,10 +4834,6 @@ packages:
 
   '@xterm/xterm@5.5.0':
     resolution: {integrity: sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==}
-
-  '@zed-industries/agent-client-protocol@0.4.5':
-    resolution: {integrity: sha512-OwHKfu5AiKul/GSJilHg36+kOSV9eOl2eYnjR6tenAQDdraSnt22WFk0SDFTeuAANz1Gxkv+DTf7Hq32rvX7FQ==}
-    deprecated: This package has been renamed to @agentclientprotocol/sdk. Please migrate to continue receiving updates.
 
   abs-svg-path@0.1.1:
     resolution: {integrity: sha512-d8XPSGjfyzlXC3Xx891DJRyZfqk5JU0BJrDQcsWomFIV1/BIzPW5HDH5iDdWpqWaav0YVIEzT1RHTwWr0FFshA==}
@@ -9353,9 +9351,6 @@ packages:
     peerDependencies:
       zod: ^3.25.28 || ^4
 
-  zod@3.25.76:
-    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
-
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
@@ -9432,7 +9427,7 @@ snapshots:
 
   '@agentclientprotocol/sdk@0.4.9':
     dependencies:
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@ai-sdk/gateway@4.0.118(zod@4.6.7)':
     dependencies:
@@ -9638,7 +9633,7 @@ snapshots:
       chalk: 4.1.2
       semver: 7.8.6
       unplugin: 1.16.1
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@codecov/vite-plugin@2.0.1(vite@8.3.7(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
@@ -13260,10 +13255,6 @@ snapshots:
   '@xterm/addon-web-links@0.12.0': {}
 
   '@xterm/xterm@5.5.0': {}
-
-  '@zed-industries/agent-client-protocol@0.4.5':
-    dependencies:
-      zod: 3.25.76
 
   abs-svg-path@0.1.1: {}
 
@@ -18717,8 +18708,6 @@ snapshots:
   zod-to-json-schema@3.25.2(zod@4.6.7):
     dependencies:
       zod: 4.6.7
-
-  zod@3.25.76: {}
 
   zod@4.6.7: {}
 

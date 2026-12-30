@@ -3,6 +3,9 @@ packages:
   - frontend
   - packages/*
 overrides:
+  # These releases still require Zod 3, which has no patched release.
+  "@agentclientprotocol/sdk@0.4.9>zod": "4.6.7"
+  "@codecov/bundler-plugin-core@2.0.1>zod": "4.6.7"
   react: "^19.3.1"
   react-dom: "^19.3.1"
   vite: "8.3.7"
