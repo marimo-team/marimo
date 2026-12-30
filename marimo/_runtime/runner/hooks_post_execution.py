@@ -16,6 +16,7 @@ from marimo._data.get_datasets import (
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.errors import (
+    Error,
     MarimoExceptionRaisedError,
     MarimoInterruptionError,
     MarimoSQLError,
@@ -361,84 +362,50 @@ def _broadcast_outputs(
             cell_id=cell.cell_id,
             status=None,
         )
-    elif isinstance(run_result.exception, MarimoStrictExecutionError):
-        LOGGER.debug("Cell %s raised a strict error", cell.cell_id)
-        # Cell never runs, so clear console
-        CellNotificationUtils.broadcast_error(
-            data=[run_result.output],
-            clear_console=True,
-            cell_id=cell.cell_id,
-            code=cell.code,
-        )
-    elif isinstance(run_result.exception, MarimoInterrupt):
-        LOGGER.debug("Cell %s was interrupted", cell.cell_id)
-        # don't clear console because this cell was running and
-        # its console outputs are not stale
-        CellNotificationUtils.broadcast_error(
-            data=[MarimoInterruptionError()],
-            clear_console=False,
-            cell_id=cell.cell_id,
-            code=cell.code,
-        )
-    elif isinstance(run_result.exception, MarimoExceptionRaisedError):
-        CellNotificationUtils.broadcast_error(
-            data=[run_result.exception],
-            clear_console=False,
-            cell_id=cell.cell_id,
-            code=cell.code,
-        )
-    elif isinstance(run_result.exception, MarimoSQLError):
-        LOGGER.debug("Cell %s raised a SQL error", cell.cell_id)
-        CellNotificationUtils.broadcast_error(
-            data=[run_result.exception],
-            clear_console=True,
-            cell_id=cell.cell_id,
-            code=cell.code,
-        )
     elif run_result.exception is not None:
-        LOGGER.debug(
-            "Cell %s raised %s",
-            cell.cell_id,
-            type(run_result.exception).__name__,
-        )
-        # don't clear console because this cell was running and
-        # its console outputs are not stale
-        exception_type = type(run_result.exception).__name__
-        if isinstance(run_result.exception, BaseException):
-            msg = format_exception_message(run_result.exception)
-        else:
-            msg = str(run_result.exception)
-        if not msg:
-            msg = f"This cell raised an exception: {exception_type}"
-
-        formatted_traceback = None
-        show_tracebacks = get_mode() == "edit"
-        if ctx.user_config is not None:
-            show_tracebacks = show_tracebacks or bool(
-                ctx.user_config.runtime.show_tracebacks
-            )
-
-        if show_tracebacks and (
-            isinstance(run_result.exception, BaseException)
-            and run_result.exception.__traceback__
-        ):
-            formatted_traceback = _highlight_traceback(
-                format_exception(run_result.exception)
-            )
-
+        error = _cell_error(ctx, run_result)
+        run_result.diagnostic = CellNotificationUtils.sanitize_error(error)
         CellNotificationUtils.broadcast_error(
-            data=[
-                MarimoExceptionRaisedError(
-                    msg=msg,
-                    exception_type=exception_type,
-                    raising_cell=None,
-                    traceback=formatted_traceback,
-                )
-            ],
-            clear_console=False,
+            data=[run_result.diagnostic],
+            clear_console=isinstance(
+                run_result.exception,
+                (MarimoStrictExecutionError, MarimoSQLError),
+            ),
             cell_id=cell.cell_id,
             code=cell.code,
         )
+
+
+def _cell_error(
+    ctx: PostExecutionHookContext, run_result: cell_runner.RunResult
+) -> Error:
+    exc = run_result.exception
+    assert exc is not None
+    if isinstance(exc, MarimoInterrupt):
+        return MarimoInterruptionError()
+    if not isinstance(exc, BaseException):
+        return exc
+    exception_type = type(exc).__name__
+    msg = format_exception_message(exc)
+    if not msg:
+        msg = f"This cell raised an exception: {exception_type}"
+
+    formatted_traceback = None
+    show_tracebacks = get_mode() == "edit"
+    if ctx.user_config is not None:
+        show_tracebacks = show_tracebacks or bool(
+            ctx.user_config.runtime.show_tracebacks
+        )
+
+    if show_tracebacks and exc.__traceback__:
+        formatted_traceback = _highlight_traceback(format_exception(exc))
+
+    return MarimoExceptionRaisedError(
+        msg=msg,
+        exception_type=exception_type,
+        raising_cell=None,
+        traceback=formatted_traceback,
+    )
 
 
 @kernel_tracer.start_as_current_span("run_pytest")

@@ -3,13 +3,30 @@
 
 from __future__ import annotations
 
+import signal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
 from inline_snapshot import snapshot
 
-from marimo._messaging.notification import ExecutionNotification
+from marimo._core.protocol import CancelledOutcome, SucceededOutcome
+from marimo._messaging.cell_output import CellChannel
+from marimo._messaging.errors import (
+    MarimoExceptionRaisedError,
+    MarimoInternalError,
+    UnknownError,
+)
+from marimo._messaging.notification import (
+    ExecutionFailure,
+    ExecutionNotification,
+    ExecutionSkipped,
+    InterruptedNotification,
+)
+from marimo._messaging.notification_utils import (
+    CellNotificationUtils,
+    broadcast_notification,
+)
 from marimo._messaging.serde import serialize_kernel_message
 from marimo._runtime.commands import (
     ExecuteCellCommand,
@@ -17,13 +34,167 @@ from marimo._runtime.commands import (
     ExecuteScratchpadCommand,
 )
 from marimo._runtime.execution import ExecutionAttempt
+from marimo._runtime.handlers import construct_interrupt_handler
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
+from marimo._runtime.runner.cell_runner import Runner
+from marimo._runtime.runner.scheduler import SequentialScheduler
 from marimo._types.ids import CellId_t
 from marimo._utils.code import hash_code
 from tests._messaging.mocks import MockStream
 
 if TYPE_CHECKING:
+    from marimo._ast.cell import CellImpl
+    from marimo._core.protocol import Revision
     from tests.conftest import MockedKernel
+
+
+def _interrupt(*_args: Any, **_kwargs: Any) -> None:
+    construct_interrupt_handler()(signal.SIGINT, None)
+    pytest.fail("Expected SIGINT to interrupt the active scheduler")
+
+
+@pytest.mark.parametrize(
+    ("target", "method", "code", "expected"),
+    [
+        (ExecutionAttempt, "activate", "pass", CancelledOutcome),
+        (Runner, "_finalize_run_result", "1 / 0", ExecutionFailure),
+        (Runner, "_update_debugger_state", "1 / 0", ExecutionFailure),
+        (CellNotificationUtils, "broadcast_error", "1 / 0", ExecutionFailure),
+        (
+            CellNotificationUtils,
+            "broadcast_error",
+            "raise KeyboardInterrupt",
+            CancelledOutcome,
+        ),
+    ],
+)
+async def test_interrupt_preserves_execution_outcome(
+    mocked_kernel: MockedKernel,
+    target: type,
+    method: str,
+    code: str,
+    expected: type,
+) -> None:
+    with patch.object(target, method, side_effect=_interrupt) as injected:
+        await mocked_kernel.k.run(
+            [ExecuteCellCommand(cell_id=CellId_t("a"), code=code)]
+        )
+
+    injected.assert_called_once()
+    events = mocked_kernel.stream.operations
+    (completed,) = [
+        op
+        for op in events
+        if isinstance(op, ExecutionNotification) and op.phase == "completed"
+    ]
+    assert isinstance(completed.outcome, expected)
+    if isinstance(completed.outcome, ExecutionFailure):
+        assert isinstance(completed.outcome.error, MarimoExceptionRaisedError)
+        assert completed.outcome.error.exception_type == "ZeroDivisionError"
+    assert any(isinstance(op, InterruptedNotification) for op in events)
+
+
+async def test_completion_precedes_deferred_interrupt(
+    mocked_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt_completion(message: ExecutionNotification) -> None:
+        if message.phase == "completed":
+            construct_interrupt_handler()(signal.SIGINT, None)
+        broadcast_notification(message)
+
+    monkeypatch.setattr(
+        "marimo._runtime.execution.broadcast_notification",
+        interrupt_completion,
+    )
+    await mocked_kernel.k.run_scratchpad("pass")
+    completed, interrupted = [
+        op
+        for op in mocked_kernel.stream.operations
+        if isinstance(op, InterruptedNotification)
+        or (isinstance(op, ExecutionNotification) and op.phase == "completed")
+    ]
+    assert isinstance(completed, ExecutionNotification)
+    assert completed.outcome == SucceededOutcome()
+    assert isinstance(interrupted, InterruptedNotification)
+
+
+def test_finish_keeps_first_outcome(mocked_kernel: MockedKernel) -> None:
+    attempt = ExecutionAttempt.plan(CellId_t("a"), "pass")
+    attempt.finish(SucceededOutcome())
+    attempt.finish(CancelledOutcome())
+    assert [
+        op.outcome
+        for op in mocked_kernel.stream.operations
+        if isinstance(op, ExecutionNotification) and op.phase == "completed"
+    ] == [SucceededOutcome()]
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+async def test_completion_hides_exception_in_run_mode(
+    run_mode_kernel: MockedKernel,
+    interrupt: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if interrupt:
+        monkeypatch.setattr(
+            "marimo._runtime.runner.hooks_post_execution._cell_error",
+            _interrupt,
+        )
+    await run_mode_kernel.k.run_scratchpad("raise ValueError('private')")
+    (completed,) = [
+        op
+        for op in run_mode_kernel.stream.operations
+        if isinstance(op, ExecutionNotification) and op.phase == "completed"
+    ]
+    assert isinstance(completed.outcome, ExecutionFailure)
+    assert "private" not in serialize_kernel_message(completed).decode()
+    if interrupt:
+        assert isinstance(completed.outcome.error, UnknownError)
+        assert any(
+            isinstance(op, InterruptedNotification)
+            for op in run_mode_kernel.stream.operations
+        )
+    else:
+        (displayed,) = [
+            op.output.data
+            for op in run_mode_kernel.stream.cell_notifications
+            if op.output is not None
+            and op.output.channel == CellChannel.MARIMO_ERROR
+        ]
+        assert isinstance(completed.outcome.error, MarimoInternalError)
+        assert displayed == [completed.outcome.error]
+
+
+@pytest.mark.parametrize("target", ["notebook", "scratch"])
+async def test_interrupt_during_sanitization_preserves_compile_failure(
+    run_mode_kernel: MockedKernel, target: str
+) -> None:
+    kernel = run_mode_kernel.k
+    code = "private = !!!"
+    run = (
+        kernel.run_scratchpad(code)
+        if target == "scratch"
+        else kernel.run(
+            [ExecuteCellCommand(cell_id=CellId_t("child"), code=code)]
+        )
+    )
+    with (
+        kernel._install_execution_context(CellId_t("outer")),
+        patch.object(
+            CellNotificationUtils, "sanitize_error", side_effect=_interrupt
+        ),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        await run
+
+    (completed,) = [
+        op
+        for op in run_mode_kernel.stream.operations
+        if isinstance(op, ExecutionNotification) and op.phase == "completed"
+    ]
+    assert isinstance(completed.outcome, ExecutionFailure)
+    assert isinstance(completed.outcome.error, UnknownError)
+    assert "private" not in serialize_kernel_message(completed).decode()
 
 
 @pytest.mark.parametrize("code", ["3 * 3", "if !!!"])
@@ -83,6 +254,9 @@ async def test_a_retry_has_its_own_identity_and_source(
         ]
     )
     assert {m.run_id for m in attempts} == {"retry"}
+    first, second = (m for m in attempts if m.phase == "completed")
+    assert isinstance(first.outcome, ExecutionFailure)
+    assert second.outcome == SucceededOutcome()
 
 
 @pytest.mark.parametrize("mode", ["edit", "run"])
@@ -110,8 +284,15 @@ async def test_execution_source_is_private_in_app_mode(
     ]
 
 
+@pytest.mark.parametrize(
+    ("parent", "reason"),
+    [
+        ("x = 1 / 0", "upstream-failed"),
+        ("import marimo as mo; mo.stop(True); x = 1", "upstream-stopped"),
+    ],
+)
 async def test_skipped_attempt_completes_without_starting(
-    mocked_kernel: MockedKernel,
+    mocked_kernel: MockedKernel, parent: str, reason: str
 ) -> None:
     await KernelRequestHandlers(mocked_kernel.k)._handle_execute_scratchpad(
         ExecuteScratchpadCommand(
@@ -121,7 +302,7 @@ async def test_skipped_attempt_completes_without_starting(
                 "import marimo._code_mode as cm\n"
                 "from marimo._runtime.commands import ExecuteCellCommand, ExecuteCellsCommand\n"
                 "await cm.get_context().execute_command(ExecuteCellsCommand("
-                "execution_requests=[ExecuteCellCommand(cell_id='parent', code='x = 1 / 0'), ExecuteCellCommand(cell_id='child', code='y = x')]))"
+                f"execution_requests=[ExecuteCellCommand(cell_id='parent', code={parent!r}), ExecuteCellCommand(cell_id='child', code='y = x')]))"
             ),
         )
     )
@@ -134,6 +315,89 @@ async def test_skipped_attempt_completes_without_starting(
     error = next(m for m in child if m.get("output"))
     assert error["execution_id"] == planned["execution_id"]
     assert child[-1]["phase"] == "completed"
+    assert child[-1]["outcome"]["kind"] == "skipped"
+    assert child[-1]["outcome"]["reason"] == reason
+    assert child[-1]["outcome"]["cause"]["raising_cell"] == "parent"
+    parent_result = next(
+        m["outcome"]["kind"]
+        for m in messages
+        if m.get("cell_id") == "parent" and m.get("phase") == "completed"
+    )
+    assert parent_result == (
+        "failed" if reason == "upstream-failed" else "succeeded"
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["interrupt", "nested-completion", "input-lookup"]
+)
+async def test_skipped_dependents_finish_after_runner_error(
+    mocked_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    kernel = mocked_kernel.k
+    cells = [
+        ExecuteCellCommand(cell_id=CellId_t("a"), code="x = 1 / 0"),
+        ExecuteCellCommand(cell_id=CellId_t("b"), code="y = x"),
+        ExecuteCellCommand(cell_id=CellId_t("c"), code="z = x"),
+    ]
+    if fault == "interrupt":
+        cancel = SequentialScheduler.cancel
+
+        def interrupt_after_cancel(
+            scheduler: SequentialScheduler, cell_id: CellId_t
+        ) -> None:
+            cancel(scheduler, cell_id)
+            _interrupt()
+
+        monkeypatch.setattr(
+            SequentialScheduler, "cancel", interrupt_after_cancel
+        )
+        await kernel.run(cells)
+        assert any(
+            isinstance(op, InterruptedNotification)
+            for op in mocked_kernel.stream.operations
+        )
+    elif fault == "nested-completion":
+
+        def interrupt_first_skip(message: ExecutionNotification) -> None:
+            if message.cell_id == "b" and message.phase == "completed":
+                construct_interrupt_handler()(signal.SIGINT, None)
+            broadcast_notification(message)
+
+        monkeypatch.setattr(
+            "marimo._runtime.execution.broadcast_notification",
+            interrupt_first_skip,
+        )
+        with (
+            kernel._install_execution_context(CellId_t("outer")),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            await kernel.run(cells)
+    else:
+        read_inputs = kernel._read_inputs
+
+        def fail_lookup(cell: CellImpl) -> dict[str, Revision | None] | None:
+            if cell.cell_id == "b":
+                raise RuntimeError("input lookup failed")
+            return read_inputs(cell)
+
+        monkeypatch.setattr(kernel, "_read_inputs", fail_lookup)
+        with pytest.raises(RuntimeError, match="input lookup failed"):
+            await kernel.run(cells)
+
+    dependents = [
+        op
+        for op in mocked_kernel.stream.operations
+        if isinstance(op, ExecutionNotification)
+        and op.cell_id != "a"
+        and op.phase == "completed"
+    ]
+    assert sorted(op.cell_id for op in dependents) == ["b", "c"]
+    for op in dependents:
+        assert isinstance(op.outcome, ExecutionSkipped)
+        assert op.outcome.reason == "upstream-failed"
+        assert isinstance(op.outcome.cause, MarimoExceptionRaisedError)
+        assert op.outcome.cause.raising_cell == "a"
 
 
 async def test_nested_commands_can_evaluate_an_outer_queued_cell(
@@ -201,15 +465,15 @@ async def test_a_nested_edit_supersedes_the_outer_queued_attempt(
     # The outer run's attempt for `print(x)` ends unrun once the nested
     # command changes `b`. The nested command and then the outer run each
     # plan an attempt for `print(x + 1)`.
-    assert [(m.phase, m.skipped) for m in attempts] == [
+    assert [(m.phase, m.outcome) for m in attempts] == [
         ("planned", None),
-        ("completed", "superseded"),
-        ("planned", None),
-        ("running", None),
-        ("completed", None),
+        ("completed", ExecutionSkipped("superseded")),
         ("planned", None),
         ("running", None),
-        ("completed", None),
+        ("completed", SucceededOutcome()),
+        ("planned", None),
+        ("running", None),
+        ("completed", SucceededOutcome()),
     ]
     assert len({m.execution_id for m in attempts}) == 3
     assert attempts[0].code_hash == hash_code("print(x)")
@@ -282,6 +546,11 @@ async def test_skipped_attempt_can_report_multiple_errors(
     ] == snapshot(["planned", "completed"])
     errors = [m for m in messages if m.get("output")]
     assert len(errors) == 2
+    (outcome,) = [
+        m["outcome"] for m in messages if m.get("phase") == "completed"
+    ]
+    assert outcome["reason"] == "upstream-failed"
+    assert outcome["cause"]["raising_cell"] == "a"
     planned = next(m for m in messages if m.get("phase") == "planned")
     assert {m["execution_id"] for m in errors} == {planned["execution_id"]}
     assert planned["code_fingerprint"] == "custom:c"

@@ -442,6 +442,9 @@ async def test_removed_runs_release_backend_translation_state(
                 execution_id="execution",
                 cell_id=cell_id,
                 phase=phase,
+                outcome=protocol.SucceededOutcome()
+                if phase == "completed"
+                else None,
                 code="42",
                 code_fingerprint=code_fingerprint("42"),
             )

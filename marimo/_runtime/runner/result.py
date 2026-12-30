@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from marimo._messaging.errors import Error
     from marimo._runtime.runner.hook_context import ExceptionOrError
 
 
@@ -22,6 +23,8 @@ class RunResult:
     exception: ExceptionOrError | None
     # Accumulated output: via imperative mo.output.append()
     accumulated_output: Any = None
+    # Reuse the display diagnostic when formatting completed.
+    diagnostic: Error | None = None
 
     def success(self) -> bool:
         """Whether the cell executed successfully"""

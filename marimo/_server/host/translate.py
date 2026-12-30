@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from marimo._core import backend as be, protocol
 from marimo._messaging.cell_output import CellChannel
 from marimo._messaging.errors import (
-    ANCESTOR_RAISED,
     CycleError,
     Error,
     ImportStarError,
@@ -18,7 +17,6 @@ from marimo._messaging.errors import (
     MarimoAncestorStoppedError,
     MarimoExceptionRaisedError,
     MarimoInternalError,
-    MarimoInterruptionError,
     MarimoSQLError,
     MarimoStrictExecutionError,
     MarimoSyntaxError,
@@ -28,10 +26,13 @@ from marimo._messaging.errors import (
 )
 from marimo._messaging.msgspec_encoder import encode_json_str
 from marimo._messaging.notification import (
+    AttemptOutcome,
     CallbackOutputNotification,
     CellNotification,
     CompletedRunNotification,
+    ExecutionFailure,
     ExecutionNotification,
+    ExecutionSkipped,
     InterruptedNotification,
     NotificationMessage,
     VariableValuesNotification,
@@ -60,10 +61,6 @@ class _Execution:
     id: protocol.ExecutionId
     cell_id: str
     ended: bool = False
-    outcome: protocol.ExecutionOutcome = field(
-        default_factory=protocol.SucceededOutcome
-    )
-    errors: list[Error] = field(default_factory=list)
     seq: int = 0
     code: str | None = None
 
@@ -127,11 +124,14 @@ class RunTranslator:
                 return []
             if notification.phase == "running":
                 return [be.Started(execution.id)]
-            return self._conclude(
-                execution,
-                depends_on=notification.depends_on,
-                skipped=notification.skipped,
-            )
+            assert notification.outcome is not None
+            return [
+                self._conclude(
+                    execution,
+                    self._outcome(execution, notification.outcome),
+                    notification.depends_on,
+                )
+            ]
 
         execution = self._executions.get(notification.execution_id or "")
         if execution is None:
@@ -146,11 +146,9 @@ class RunTranslator:
                 not execution.ended
                 and not self._finished
                 and output.channel == CellChannel.MARIMO_ERROR
-                and isinstance(output.data, list)
+                and isinstance(output.code, str)
             ):
-                execution.errors.extend(output.data)
-                if isinstance(output.code, str):
-                    execution.code = output.code
+                execution.code = output.code
             elif output.channel == CellChannel.OUTPUT:
                 display = (
                     None
@@ -184,31 +182,13 @@ class RunTranslator:
             ),
         )
 
-    def _conclude(
-        self,
-        execution: _Execution,
-        *,
-        error: protocol.Error | None = None,
-        interrupted: bool = False,
-        depends_on: dict[str, protocol.Revision | None] | None = None,
-        skipped: str | None = None,
-    ) -> list[be.Message]:
-        if execution.ended:
-            return []
-        skips = [e for e in execution.errors if _skip_reason(e) is not None]
-        exceptions = [
-            e
-            for e in execution.errors
-            if not isinstance(e, MarimoInterruptionError) and e not in skips
-        ]
-        if error is not None:
-            execution.outcome = protocol.ExecutionFailedOutcome(error)
-        elif skipped is not None:
-            execution.outcome = _declined(skipped, execution.cell_id)
-        elif exceptions:
-            execution.outcome = protocol.ExecutionFailedOutcome(
+    def _outcome(
+        self, execution: _Execution, outcome: AttemptOutcome
+    ) -> protocol.ExecutionOutcome:
+        if isinstance(outcome, ExecutionFailure):
+            return protocol.ExecutionFailedOutcome(
                 _describe(
-                    exceptions[0],
+                    outcome.error,
                     cell_id=None
                     if execution.cell_id == SCRATCH_CELL_ID
                     else execution.cell_id,
@@ -216,26 +196,23 @@ class RunTranslator:
                     cell_order=self._cell_order,
                 )
             )
-        elif skips:
-            execution.outcome = _skipped(skips[0], execution.cell_id)
-        elif interrupted or execution.errors:
-            execution.outcome = protocol.CancelledOutcome()
+        if isinstance(outcome, ExecutionSkipped):
+            if outcome.cause is None:
+                return _declined(outcome.reason, execution.cell_id)
+            return _skipped(outcome.reason, outcome.cause, execution.cell_id)
+        return outcome
+
+    def _conclude(
+        self,
+        execution: _Execution,
+        outcome: protocol.ExecutionOutcome,
+        depends_on: dict[str, protocol.Revision | None] | None = None,
+    ) -> be.Completed:
         execution.ended = True
-        out: list[be.Message] = [
-            be.Completed(execution.id, execution.outcome, depends_on or {})
-        ]
-        self._failed |= isinstance(
-            execution.outcome, protocol.ExecutionFailedOutcome
-        )
-        self.interrupted |= isinstance(
-            execution.outcome, protocol.CancelledOutcome
-        )
-        # The core keeps the reported outcome; release the payload here
-        # while the translator stays alive for late output.
-        execution.outcome = protocol.SucceededOutcome()
-        execution.errors.clear()
         execution.code = None
-        return out
+        self._failed |= isinstance(outcome, protocol.ExecutionFailedOutcome)
+        self.interrupted |= isinstance(outcome, protocol.CancelledOutcome)
+        return be.Completed(execution.id, outcome, depends_on or {})
 
     def finish(
         self, *, error: protocol.Error | None = None
@@ -247,11 +224,21 @@ class RunTranslator:
         error = error or self._error
         out: list[be.Message] = []
         for execution in self._executions.values():
-            out.extend(
-                self._conclude(
-                    execution, error=error, interrupted=self.interrupted
+            if execution.ended:
+                continue
+            if self.interrupted and error is None:
+                out.append(
+                    self._conclude(execution, protocol.CancelledOutcome())
                 )
-            )
+            else:
+                failure = error or _describe(
+                    UnknownError("Missing execution completion")
+                )
+                out.append(
+                    self._conclude(
+                        execution, protocol.ExecutionFailedOutcome(failure)
+                    )
+                )
         self._error = None
         outcome: be.RunEnding = "succeeded"
         if error is not None or self._failed:
@@ -492,29 +479,20 @@ def rendered_traceback(mimetype: str | None, data: object) -> bool:
     )
 
 
-def _skip_reason(error: Error) -> str | None:
-    """The reason a kernel error means the cell did not evaluate, if it does."""
-    if isinstance(error, MarimoAncestorStoppedError):
-        return "upstream-stopped"
-    if isinstance(error, MarimoAncestorPreventedError):
-        return "upstream-failed"
-    if (
-        isinstance(error, MarimoExceptionRaisedError)
-        # A NameError blamed on another cell names that cell too, so the
-        # exception type is what tells a cancelled cell from one that ran.
-        and error.exception_type == ANCESTOR_RAISED
-    ):
-        return "upstream-failed"
-    return None
-
-
 def _declined(reason: str, cell_id: str) -> protocol.ExecutionSkippedOutcome:
     """Describe an attempt the kernel ended without evaluating it."""
-    message = (
-        "Replaced by a newer execution of this cell before it started"
-        if reason == "superseded"
-        else "Did not run"
-    )
+    if reason == "superseded":
+        message = (
+            "Replaced by a newer execution of this cell before it started"
+        )
+        detail = "Changed while queued"
+    else:
+        message = (
+            "Rescheduled for another execution"
+            if reason == "rescheduled"
+            else "Did not run"
+        )
+        detail = message
     return protocol.ExecutionSkippedOutcome(
         reason=reason,
         message=message,
@@ -522,20 +500,20 @@ def _declined(reason: str, cell_id: str) -> protocol.ExecutionSkippedOutcome:
             protocol.Related(
                 cell_id=protocol.CellId(cell_id),
                 range=None,
-                message="Changed while queued",
+                message=detail,
             ),
         ),
     )
 
 
-def _skipped(error: Error, cell_id: str) -> protocol.ExecutionSkippedOutcome:
+def _skipped(
+    reason: str, error: Error, cell_id: str
+) -> protocol.ExecutionSkippedOutcome:
     """Describe a cell that did not evaluate because of the cells it names.
 
     The kernel's message ends where the editor appends a link to the cause,
     so the trailing colon goes and the cause is named in `related`.
     """
-    reason = _skip_reason(error)
-    assert reason is not None
     involved: list[tuple[str, str]] = []
     if isinstance(error, MarimoAncestorStoppedError):
         involved.append((error.raising_cell, "Stopped with `mo.stop`"))
