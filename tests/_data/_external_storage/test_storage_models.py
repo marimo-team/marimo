@@ -646,7 +646,7 @@ class TestObstore:
         def _raise(_: Any) -> None:
             nonlocal calls
             calls += 1
-            raise BaseException("rust panic")  # noqa: TRY002
+            raise BaseException("rust panic")  # ruff: ignore[raise-exception-or-base-exception]
 
         with patch.object(
             type(store), "config", new_callable=lambda: property(_raise)
@@ -679,7 +679,7 @@ class TestObstore:
     @staticmethod
     def _panicking_config(store: Any) -> Any:
         def _raise(_: Any) -> None:
-            raise BaseException("rust panic")  # noqa: TRY002
+            raise BaseException("rust panic")  # ruff: ignore[raise-exception-or-base-exception]
 
         return patch.object(
             type(store), "config", new_callable=lambda: property(_raise)

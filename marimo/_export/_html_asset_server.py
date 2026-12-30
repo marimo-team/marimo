@@ -29,7 +29,7 @@ class _HtmlAssetRequestHandler(SimpleHTTPRequestHandler):
             return
         return super().do_GET()
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:  # ruff: ignore[builtin-parameter-shadowing]
         del format
         del args
 

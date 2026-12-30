@@ -30,7 +30,7 @@ def configure(monkeypatch: pytest.MonkeyPatch, store: Store) -> None:
     monkeypatch.setattr(
         stores,
         "configured_cache_store",
-        lambda current_path=None: store,  # noqa: ARG005
+        lambda current_path=None: store,  # ruff: ignore[unused-lambda-parameter]
     )
 
 
@@ -93,7 +93,7 @@ def test_dir_keeps_path_beside_a_store_the_default_method_distrusts(
     monkeypatch.setattr(
         stores,
         "cache_store_is_untrusted",
-        lambda current_path=None: True,  # noqa: ARG005
+        lambda current_path=None: True,  # ruff: ignore[unused-lambda-parameter]
     )
 
     result = CliRunner().invoke(main, ["cache", "dir", str(notebook)])
@@ -210,7 +210,7 @@ def test_clean_notebook_beside_a_store_the_default_method_distrusts(
     monkeypatch.setattr(
         stores,
         "cache_store_is_untrusted",
-        lambda current_path=None: True,  # noqa: ARG005
+        lambda current_path=None: True,  # ruff: ignore[unused-lambda-parameter]
     )
 
     result = CliRunner().invoke(main, ["cache", "clean", str(notebook), "-y"])

@@ -51,7 +51,7 @@ async def test_manage_script_metadata_uv(
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
-    with open(filename, "w") as f:  # noqa: ASYNC230
+    with open(filename, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("")
 
     k = mocked_kernel.k
@@ -75,7 +75,7 @@ async def test_manage_script_metadata_uv(
         [],
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert "markdown" not in contents
@@ -86,7 +86,7 @@ async def test_manage_script_metadata_uv(
         [ExecuteCellCommand(cell_id="1", code="import markdown")], []
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"os",' not in contents
@@ -95,7 +95,7 @@ async def test_manage_script_metadata_uv(
     # Remove marimo, it's still in requirements
     k.mutate_graph([ExecuteCellCommand(cell_id="0", code="import os")], [])
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"markdown==' in contents
@@ -114,7 +114,7 @@ async def test_manage_script_metadata_updates_once_per_batch(
 ) -> None:
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
-    with open(filename, "w") as f:  # noqa: ASYNC230
+    with open(filename, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("")
 
     k = mocked_kernel.k
@@ -146,7 +146,7 @@ async def test_manage_script_metadata_updates_once_per_batch(
         "markdown",
         "os",
     ]
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"markdown==' in contents
@@ -166,7 +166,7 @@ async def test_manage_script_metadata_uv_deletion(
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
-    with open(filename, "w") as f:  # noqa: ASYNC230
+    with open(filename, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("")
 
     k = mocked_kernel.k
@@ -191,7 +191,7 @@ async def test_manage_script_metadata_uv_deletion(
         [],
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"os",' not in contents
@@ -201,7 +201,7 @@ async def test_manage_script_metadata_uv_deletion(
         [ExecuteCellCommand(cell_id="1", code="import markdown")], []
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"os",' not in contents
@@ -210,7 +210,7 @@ async def test_manage_script_metadata_uv_deletion(
     # Remove marimo, it's still in requirements
     k._delete_cell("0")
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"markdown==' in contents
@@ -219,7 +219,7 @@ async def test_manage_script_metadata_uv_deletion(
     # Remove markdown, still in reqs
     k._delete_cell("1")
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         contents = f.read()
         assert '"marimo' in contents
         assert '"markdown==' in contents
@@ -235,7 +235,7 @@ async def test_manage_script_metadata_uv_off(
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", False)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
-    with open(filename, "w") as f:  # noqa: ASYNC230
+    with open(filename, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("")
 
     k = mocked_kernel.k
@@ -260,7 +260,7 @@ async def test_manage_script_metadata_uv_off(
         [],
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         assert "" == f.read()
 
 
@@ -273,7 +273,7 @@ async def test_manage_script_metadata_uv_no_filename(
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
-    with open(filename, "w") as f:  # noqa: ASYNC230
+    with open(filename, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("")
 
     k = mocked_kernel.k
@@ -297,7 +297,7 @@ async def test_manage_script_metadata_uv_no_filename(
         [],
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         assert "" == f.read()
 
 
@@ -309,7 +309,7 @@ async def test_manage_script_metadata_pip_noop(
     monkeypatch.setattr(GLOBAL_SETTINGS, "MANAGE_SCRIPT_METADATA", True)
     filename = str(tmp_path / "notebook.py")
     # Create empty file
-    with open(filename, "w") as f:  # noqa: ASYNC230
+    with open(filename, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("")
 
     k = mocked_kernel.k
@@ -334,7 +334,7 @@ async def test_manage_script_metadata_pip_noop(
         [],
     )
 
-    with open(filename) as f:  # noqa: ASYNC230
+    with open(filename) as f:  # ruff: ignore[blocking-open-call-in-async-function]
         assert "" == f.read()
 
 

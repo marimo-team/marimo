@@ -137,7 +137,7 @@ class StrictLifecycle:
         self,
         cell: CellImpl,
         glbls: MutableGlobals,
-        run_result: RunResult,  # noqa: ARG002
+        run_result: RunResult,  # ruff: ignore[unused-method-parameter]
     ) -> None:
         backup = self._backups.pop(cell.cell_id, None)
         if backup is None:

@@ -79,7 +79,7 @@ def patch_recursion_limit(limit: int) -> None:
     """Set the recursion limit."""
 
     # jedi increases the recursion limit as a side effect, upon import ...
-    import jedi  # type: ignore # noqa: F401
+    import jedi  # type: ignore # ruff: ignore[unused-import]
 
     sys.setrecursionlimit(limit)
 

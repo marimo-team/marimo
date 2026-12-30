@@ -216,7 +216,7 @@ async def uv_async(
         )
     except OSError as error:
         if cwd is not None:
-            os.stat(cwd)  # noqa: ASYNC240
+            os.stat(cwd)  # ruff: ignore[blocking-path-call-in-async-function]
         if isinstance(error, FileNotFoundError):
             raise UvNotFoundError() from error
         raise

@@ -503,7 +503,7 @@ class TestCellFactory:
         """Refs inferred from function code, not args"""
 
         def f() -> None:
-            x = y  # noqa: F821
+            x = y  # ruff: ignore[undefined-name]
 
         cell = compiler.cell_factory(f, cell_id="0")
         assert cell._cell.defs == {"x"}
@@ -531,7 +531,7 @@ class TestSemicolon:
     def test_return() -> None:
         # fmt: off
         def f() -> None:
-            1  # noqa: B018
+            1  # ruff: ignore[useless-expression]
         # fmt: on
 
         cell = compiler.cell_factory(f, cell_id="0")
@@ -541,7 +541,7 @@ class TestSemicolon:
     def test_return_suppressed() -> None:
         # fmt: off
         def f() -> None:
-            1;  # noqa: B018 E703
+            1;  # ruff: ignore[useless-expression, useless-semicolon]
         # fmt: on
 
         cell = compiler.cell_factory(f, cell_id="0")
@@ -551,7 +551,7 @@ class TestSemicolon:
     def test_return_last() -> None:
         # fmt: off
         def f() -> None:
-            1; 2; 3  # noqa: B018 E702
+            1; 2; 3  # ruff: ignore[useless-expression, multiple-statements-on-one-line-semicolon]
         # fmt: on
 
         cell = compiler.cell_factory(f, cell_id="0")
@@ -561,7 +561,7 @@ class TestSemicolon:
     def test_return_last_suppressed() -> None:
         # fmt: off
         def f() -> None:
-            1; 2; 3;  # noqa: B018 E702 E703
+            1; 2; 3;  # ruff: ignore[useless-expression, multiple-statements-on-one-line-semicolon, useless-semicolon]
         # fmt: on
 
         cell = compiler.cell_factory(f, cell_id="0")
@@ -570,7 +570,7 @@ class TestSemicolon:
     @staticmethod
     def test_return_comment() -> None:
         def f() -> None:
-            1  # noqa: B018 # Has a comment;
+            1  # ruff: ignore[useless-expression] # Has a comment;
 
         cell = compiler.cell_factory(f, cell_id="0")
         assert eval(cell._cell.last_expr) == 1
@@ -579,7 +579,7 @@ class TestSemicolon:
     def test_return_comment_suppressed() -> None:
         # fmt: off
         def f() -> None:
-            1;  # noqa: B018 E703 # Has a comment
+            1;  # ruff: ignore[useless-expression, useless-semicolon] # Has a comment
         # fmt: on
 
         cell = compiler.cell_factory(f, cell_id="0")
@@ -599,7 +599,7 @@ class TestSemicolon:
     def test_return_string_semicolon_suppressed() -> None:
         # fmt: off
         def f() -> None:
-            "#; splits on ;# are less than ideal";  # noqa: E703 Contains a ;#
+            "#; splits on ;# are less than ideal";  # ruff: ignore[useless-semicolon] Contains a ;#
         # fmt: on
 
         cell = compiler.cell_factory(f, cell_id="0")

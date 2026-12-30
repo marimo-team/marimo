@@ -292,7 +292,7 @@ async def test_query_params(
 
 
 async def test_connect_kiosk_without_session(client: TestClient) -> None:
-    with pytest.raises(WebSocketDisconnect) as exc_info:  # noqa: PT012
+    with pytest.raises(WebSocketDisconnect) as exc_info:  # ruff: ignore[pytest-raises-with-multiple-statements]
         with client.websocket_connect(
             "/ws?session_id=123&kiosk=true&access_token=fake-token"
         ) as websocket:
@@ -329,7 +329,7 @@ async def test_cannot_connect_kiosk_with_run_session(
         assert_kernel_ready_response(data)
 
         # Connect by the same session id in kiosk mode
-        with pytest.raises(WebSocketDisconnect) as exc_info:  # noqa: PT012
+        with pytest.raises(WebSocketDisconnect) as exc_info:  # ruff: ignore[pytest-raises-with-multiple-statements]
             with client.websocket_connect(
                 f"{WS_URL}&kiosk=true"
             ) as other_websocket:

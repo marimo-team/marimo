@@ -451,7 +451,7 @@ class RemoteFileHandler(FileHandler):
         except HTTPError as e:
             import click
 
-            raise click.ClickException(f"Failed to read URL: {e}")  # noqa: B904
+            raise click.ClickException(f"Failed to read URL: {e}")  # ruff: ignore[raise-without-from-inside-except]
         path_to_app = _create_tmp_file_from_content(
             content, filename, temp_dir, infer_suffix=True
         )

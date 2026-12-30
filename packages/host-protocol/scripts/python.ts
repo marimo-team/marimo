@@ -44,7 +44,7 @@ const [document, api] = args.values.experimental
 const modules: Record<string, string> = {
   // The package is its records, and it loads the modules that build on them.
   "__init__.py": `${models(document, options)}
-from marimo._core.protocol import api as api, events as events  # noqa: E402
+from marimo._core.protocol import api as api, events as events  # ruff: ignore[module-import-not-at-top-of-file]
 `,
   "events.py": events(document, options),
   "api.py": api,
@@ -67,7 +67,7 @@ let stale = false;
 for (const [name, source] of Object.entries(modules)) {
   const formatted = NodeChildProcess.execFileSync(
     "uvx",
-    ["ruff@0.16.4", "format", "--isolated", "--line-length", "79", "-"],
+    ["ruff@0.17.8", "format", "--isolated", "--line-length", "79", "-"],
     { input: source, encoding: "utf8" },
   );
   const target = NodePath.join(PACKAGE, name);

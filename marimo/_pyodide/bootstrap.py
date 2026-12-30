@@ -1,5 +1,5 @@
 # Copyright 2026 Marimo. All rights reserved.
-# ruff: noqa: E402
+# ruff: file-ignore[module-import-not-at-top-of-file]
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

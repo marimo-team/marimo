@@ -137,7 +137,7 @@ class EmptySelection:
     when coerced as a bool.
     """
 
-    def get_mask(self, x: ArrayLike, y: ArrayLike) -> NDArray[np.bool_]:  # noqa: ARG002
+    def get_mask(self, x: ArrayLike, y: ArrayLike) -> NDArray[np.bool_]:  # ruff: ignore[unused-method-parameter]
         """Return an all-`False` mask.
 
         Args:

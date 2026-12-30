@@ -117,7 +117,7 @@ class BaseLspServer(LspServer):
                 return None
 
             LOGGER.debug("... running command: %s", cmd)
-            self.process = subprocess.Popen(  # noqa: ASYNC220
+            self.process = subprocess.Popen(  # ruff: ignore[create-subprocess-in-async-function]
                 cmd,
                 # only show stdout when in development
                 stdout=subprocess.PIPE

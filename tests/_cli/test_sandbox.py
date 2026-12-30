@@ -543,7 +543,7 @@ def test_resolve_local_path_line() -> None:
     from marimo._cli.sandbox import _resolve_local_path_line
 
     d = Path("/project/notebooks")
-    _r = lambda p: str((d / p).resolve())  # noqa: E731
+    _r = lambda p: str((d / p).resolve())  # ruff: ignore[lambda-assignment]
 
     # Plain relative
     assert _resolve_local_path_line("../../mylib", d) == _r("../../mylib")

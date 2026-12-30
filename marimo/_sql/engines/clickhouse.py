@@ -26,7 +26,7 @@ from marimo._types.ids import VariableName
 LOGGER = _loggers.marimo_logger()
 
 if TYPE_CHECKING:
-    from chdb.state.sqlitelike import Connection as ChdbConnection  # type: ignore # noqa: I001
+    from chdb.state.sqlitelike import Connection as ChdbConnection  # type: ignore # ruff: ignore[unsorted-imports]
     from clickhouse_connect.driver.client import Client as ClickhouseClient  # type: ignore
 
     import pandas as pd

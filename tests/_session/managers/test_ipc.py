@@ -666,9 +666,9 @@ async def test_startup_owns_kernel_process_and_pipes(
                 log_mode="replace",
             )
             assert progress.view.startup_progress == expected_progress
-            handshake_ready.touch()  # noqa: ASYNC240
+            handshake_ready.touch()  # ruff: ignore[blocking-path-call-in-async-function]
             await asyncio.wait_for(startup, 5)
-            output_ready.touch()  # noqa: ASYNC240
+            output_ready.touch()  # ruff: ignore[blocking-path-call-in-async-function]
             assert manager.kernel_task is not None
             await asyncio.to_thread(manager.kernel_task.join, 5)
             assert manager.kernel_task.exitcode == 0

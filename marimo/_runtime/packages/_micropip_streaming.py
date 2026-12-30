@@ -37,10 +37,8 @@ def _split_packages(package: str) -> list[str]:
     in_marker = False
 
     for part in package.split():
-        if (
-            part in ("-e", "--editable", "@")
-            or current
-            and current[-1] in ("-e", "--editable", "@")
+        if part in ("-e", "--editable", "@") or (
+            current and current[-1] in ("-e", "--editable", "@")
         ):
             current.append(part)
         elif part.endswith(";"):

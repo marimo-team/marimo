@@ -1,1 +1,1 @@
-import reload_data.d  # noqa:F401
+import reload_data.d  # ruff: ignore[unused-import]

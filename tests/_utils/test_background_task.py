@@ -22,7 +22,7 @@ class SimpleTask(AsyncBackgroundTask):
         self.run_called = True
         if self.should_raise:
             raise ValueError("Test error")
-        while self.running:  # noqa: ASYNC110
+        while self.running:  # ruff: ignore[async-busy-wait]
             await asyncio.sleep(0.1)
 
     async def shutdown(self):

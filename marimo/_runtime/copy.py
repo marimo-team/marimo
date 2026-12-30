@@ -126,7 +126,7 @@ def shadow_wrap(ref_cls: type[_Copy[T]], base: T) -> T:
                 if n != "__weakref__":
                     setattr(instance, n, m)
             # Not a weak ref, but reasonable fallback
-            ref: Ref[T] = lambda: base  # noqa: E731
+            ref: Ref[T] = lambda: base  # ruff: ignore[lambda-assignment]
             if hasattr(base, "__weakref__"):
                 maybe_ref = weakref.ref(base)
                 if maybe_ref is not None:

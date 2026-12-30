@@ -39,13 +39,13 @@ class inspect(Html):
         self,
         obj: object,
         *,
-        help: bool = False,  # noqa: A002
+        help: bool = False,  # ruff: ignore[builtin-parameter-shadowing]
         methods: bool = False,
         docs: bool = True,
         private: bool = False,
         dunder: bool = False,
         sort: bool = True,
-        all: bool = False,  # noqa: A002
+        all: bool = False,  # ruff: ignore[builtin-parameter-shadowing]
         value: bool = True,
     ) -> None:
         self._obj = obj

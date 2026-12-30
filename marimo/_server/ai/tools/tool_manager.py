@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from starlette.applications import (
-    Starlette,  # noqa: TC002 - required at runtime
+    Starlette,  # ruff: ignore[typing-only-third-party-import] - required at runtime
 )
 
 from marimo import _loggers

@@ -219,7 +219,7 @@ def watch_and_export(
         watcher.start()
         try:
             # Run forever
-            while True:  # noqa: ASYNC110
+            while True:  # ruff: ignore[async-busy-wait]
                 await asyncio.sleep(1)
         except KeyboardInterrupt:
             watcher.stop()

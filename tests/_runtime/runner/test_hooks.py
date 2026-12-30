@@ -17,7 +17,7 @@ def hooks() -> NotebookCellHooks:
 
 class TestNotebookCellHooks:
     def test_add_and_retrieve(self, hooks: NotebookCellHooks) -> None:
-        hook = lambda _: None  # noqa: E731
+        hook = lambda _: None  # ruff: ignore[lambda-assignment]
         hooks.add_preparation(hook)
         assert hook in hooks.preparation_hooks
 
@@ -41,11 +41,11 @@ class TestNotebookCellHooks:
         assert order == ["early", "normal", "late", "final"]
 
     def test_copy_is_independent(self, hooks: NotebookCellHooks) -> None:
-        hook1 = lambda _: None  # noqa: E731
+        hook1 = lambda _: None  # ruff: ignore[lambda-assignment]
         hooks.add_preparation(hook1)
 
         hooks_copy = hooks.copy()
-        hook2 = lambda _: None  # noqa: E731
+        hook2 = lambda _: None  # ruff: ignore[lambda-assignment]
         hooks_copy.add_preparation(hook2)
 
         assert len(hooks.preparation_hooks) == 1

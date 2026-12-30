@@ -47,7 +47,7 @@ class BokehFormatter(FormatterFactory):
             if args:
                 obj = args[0]
             else:
-                obj = kwargs.get("obj", None)
+                obj = kwargs.get("obj")
             if obj is not None:
                 _output.append(obj)
 

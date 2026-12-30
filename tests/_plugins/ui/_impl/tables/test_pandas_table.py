@@ -2411,7 +2411,7 @@ class TestPandasTableManager(unittest.TestCase):
     def test_to_json_str_pint_pandas_series(self) -> None:
         """pint-pandas quantities display as readable strings in tables."""
         import pandas as pd
-        import pint_pandas  # noqa: F401 — registers pint dtypes with pandas
+        import pint_pandas  # ruff: ignore[unused-import] — registers pint dtypes with pandas
 
         series = pd.Series([1, 2, 3, 4], dtype="pint[meter]")
         manager = self.factory.create()(series.to_frame(name="value"))

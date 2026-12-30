@@ -144,14 +144,14 @@ async def test_update_session_path(
 
     # Verify old watcher was removed
     watcher_manager.remove_callback.assert_called_once_with(
-        Path("/path/to/old.py").absolute(),  # noqa: ASYNC240
+        Path("/path/to/old.py").absolute(),  # ruff: ignore[blocking-path-call-in-async-function]
         old_callback,
     )
 
     # Verify new watcher was added
     assert watcher_manager.add_callback.call_count == 2
     new_call = watcher_manager.add_callback.call_args_list[1]
-    assert new_call[0][0] == Path("/path/to/new.py").absolute()  # noqa: ASYNC240
+    assert new_call[0][0] == Path("/path/to/new.py").absolute()  # ruff: ignore[blocking-path-call-in-async-function]
 
 
 async def test_file_change_callback_invoked(

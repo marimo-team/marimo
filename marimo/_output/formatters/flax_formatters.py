@@ -219,7 +219,7 @@ def _node(mod: nnx.Module, name: str = "") -> TreeNode:
     )
 
 
-def format(module: nnx.Module) -> Html:  # noqa: A001
+def format(module: nnx.Module) -> Html:  # ruff: ignore[builtin-variable-shadowing]
     """Render a Flax NNX module as a collapsible tree.
 
     The output shows the model name and summary in a fixed header,

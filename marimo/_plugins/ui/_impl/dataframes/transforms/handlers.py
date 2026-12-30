@@ -289,15 +289,15 @@ class NarwhalsTransformHandler(TransformHandler[DataFrame]):
                 condition_expr = column <= value
             case "is_true":
                 condition_expr = (
-                    column == False  # type: ignore[comparison-overlap] # noqa: E712
+                    column == False  # type: ignore[comparison-overlap] # ruff: ignore[true-false-comparison]
                     if is_negated
-                    else column == True  # type: ignore[comparison-overlap] # noqa: E712
+                    else column == True  # type: ignore[comparison-overlap] # ruff: ignore[true-false-comparison]
                 )
             case "is_false":
                 condition_expr = (
-                    column == True  # type: ignore[comparison-overlap] # noqa: E712
+                    column == True  # type: ignore[comparison-overlap] # ruff: ignore[true-false-comparison]
                     if is_negated
-                    else column == False  # type: ignore[comparison-overlap] # noqa: E712
+                    else column == False  # type: ignore[comparison-overlap] # ruff: ignore[true-false-comparison]
                 )
             case "is_null":
                 condition_expr = (

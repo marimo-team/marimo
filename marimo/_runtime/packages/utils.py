@@ -273,9 +273,8 @@ def split_packages(package: str) -> list[str]:
     in_environment_marker = False
 
     for part in _split_around_extras(package):
-        if (
-            part in ["-e", "--editable", "@"]
-            or current_package
+        if part in ["-e", "--editable", "@"] or (
+            current_package
             and current_package[-1] in ["-e", "--editable", "@"]
         ):
             current_package.append(part)

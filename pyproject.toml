@@ -146,7 +146,7 @@ dev = [
     # Stubs for optional dataframe backends
     "pyarrow-stubs",
     # For linting
-    "ruff>=0.16.6",
+    "ruff>=0.17.8",
     # For AI
     "pydantic-ai-slim[openai]>=2.34.0,<3.0.0",
 ]
@@ -290,7 +290,7 @@ typecheck = [
 
 docs = [
     "marimo_docs",
-    "ruff>=0.16.6",
+    "ruff>=0.17.8",
     "mkdocs>=1.6.1",
     # `mkdocs serve` silently loses live reload on click 8.3.x: MkDocs declares
     # --no-livereload/--livereload as a feature switch group, and click 8.3

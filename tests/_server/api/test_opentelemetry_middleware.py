@@ -44,7 +44,7 @@ class _CollectingExporter:
     def shutdown(self) -> None:
         pass
 
-    def force_flush(self, timeout_millis: int = 0) -> bool:  # noqa: ARG002
+    def force_flush(self, timeout_millis: int = 0) -> bool:  # ruff: ignore[unused-method-parameter]
         return True
 
 
@@ -69,7 +69,7 @@ def _make_app() -> Starlette:
     """Build a minimal Starlette app with OpenTelemetryMiddleware."""
     from marimo._server.api.middleware import OpenTelemetryMiddleware
 
-    async def homepage(request: Request) -> PlainTextResponse:  # noqa: ARG001
+    async def homepage(request: Request) -> PlainTextResponse:  # ruff: ignore[unused-function-parameter]
         return PlainTextResponse("ok")
 
     app = Starlette(routes=[Route("/", homepage)])
@@ -450,7 +450,7 @@ class TestTracePropagationThroughRealApp:
 
 def _has_mcp() -> bool:
     try:
-        import mcp  # noqa: F401
+        import mcp  # ruff: ignore[unused-import]
 
         return True
     except ImportError:

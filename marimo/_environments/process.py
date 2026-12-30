@@ -41,7 +41,7 @@ async def run_command(
 
     # Windows sessions use a selector loop, which has no asyncio subprocess
     # support. Own Popen here; only pipe reads and waiting run on threads.
-    with subprocess.Popen(  # noqa: ASYNC220
+    with subprocess.Popen(  # ruff: ignore[create-subprocess-in-async-function]
         list(argv),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

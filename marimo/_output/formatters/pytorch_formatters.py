@@ -196,7 +196,7 @@ def _node(mod: torch.nn.Module, name: str = "") -> TreeNode:
     )
 
 
-def format(module: torch.nn.Module) -> Html:  # noqa: A001
+def format(module: torch.nn.Module) -> Html:  # ruff: ignore[builtin-variable-shadowing]
     """Render a PyTorch nn.Module as a collapsible tree.
 
     The output shows the model name and summary in a fixed header,

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import heapq
-import logging  # noqa: TC003
+import logging  # ruff: ignore[typing-only-standard-library-import]
 import threading
 from typing import TYPE_CHECKING
 

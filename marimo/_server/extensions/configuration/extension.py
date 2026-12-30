@@ -298,7 +298,7 @@ class Configuration(api.Handlers):
 
 
 @contextmanager
-def open(  # noqa: A001
+def open(  # ruff: ignore[builtin-variable-shadowing]
     scope: NotebookScope[api.Configuration], manager: MarimoConfigManager
 ) -> Iterator[Configuration]:
     state = Configuration(manager, scope)

@@ -37,10 +37,10 @@ def _no_configured_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         stores,
         "configured_cache_store",
-        lambda current_path=None: None,  # noqa: ARG005
+        lambda current_path=None: None,  # ruff: ignore[unused-lambda-parameter]
     )
     monkeypatch.setattr(
         stores,
         "cache_store_is_untrusted",
-        lambda current_path=None: False,  # noqa: ARG005
+        lambda current_path=None: False,  # ruff: ignore[unused-lambda-parameter]
     )

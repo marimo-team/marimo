@@ -141,7 +141,7 @@ class HashMemoCleanup(CellLifecycleItem):
     def create(self, context: RuntimeContext | None) -> None:
         pass
 
-    def dispose(self, context: RuntimeContext, deletion: bool) -> bool:  # noqa: ARG002
+    def dispose(self, context: RuntimeContext, deletion: bool) -> bool:  # ruff: ignore[unused-method-parameter]
         context.cache.hash_memo.clear()
         # An edit anywhere in a cell's closure changes its path hash.
         context.cache.node_memo.clear()

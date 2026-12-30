@@ -422,7 +422,7 @@ app._unparsable_cell(
     	y = 2
     """
 )\
-'''  # noqa: E101
+'''  # ruff: ignore[mixed-spaces-and-tabs]
         )
 
         # Code with syntax error (common use case)

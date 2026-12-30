@@ -364,7 +364,7 @@ def supports_terminal() -> bool:
         return False
     # Try to import pty to verify it's actually available
     try:
-        import pty  # noqa: F401
+        import pty  # ruff: ignore[unused-import]
 
         return True
     except ImportError:

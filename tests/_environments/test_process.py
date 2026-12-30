@@ -40,7 +40,7 @@ sys.exit(3)
         timeout=10,
     )
     context, stdout = result.stdout.split("\n", 1)
-    expected_cwd = str(tmp_path.resolve())  # noqa: ASYNC240
+    expected_cwd = str(tmp_path.resolve())  # ruff: ignore[blocking-path-call-in-async-function]
     assert json.loads(context) == [expected_cwd, "value with spaces"]
     assert stdout == "x" * 131072
     assert result.stderr == "y" * 131072 + "\nfinished 🎲\n"

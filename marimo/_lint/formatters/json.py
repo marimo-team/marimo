@@ -70,7 +70,7 @@ class JSONFormatter(DiagnosticFormatter):
         self,
         diagnostic: Diagnostic,
         filename: str,
-        code_lines: list[str] | None = None,  # noqa: ARG002
+        code_lines: list[str] | None = None,  # ruff: ignore[unused-method-parameter]
     ) -> str:
         """Format the diagnostic as JSON."""
         return json.dumps(

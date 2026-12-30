@@ -69,11 +69,11 @@ def _count_execute_interrupts(
     session = get_session_manager(client).get_session(SESSION_ID)
     assert session is not None
 
-    async def wait_for_disconnect(request: object) -> None:  # noqa: ARG001
+    async def wait_for_disconnect(request: object) -> None:  # ruff: ignore[unused-function-parameter]
         if not watcher_fires:
             await asyncio.Event().wait()
 
-    async def stream(self: object):  # noqa: ARG001
+    async def stream(self: object):  # ruff: ignore[unused-function-parameter]
         # Yield to the event loop so the watcher task runs first.
         await asyncio.sleep(0.05)
         if stream_cancelled:
@@ -255,11 +255,11 @@ class TestExecutionRoutes_EditMode:
 
         captured: list[object] = []
 
-        def capture(req: object, from_consumer_id: object) -> None:  # noqa: ARG001
+        def capture(req: object, from_consumer_id: object) -> None:  # ruff: ignore[unused-function-parameter]
             captured.append(req)
 
         async def empty_stream(
-            self: object,  # noqa: ARG001
+            self: object,  # ruff: ignore[unused-function-parameter]
         ) -> AsyncGenerator[str, None]:
             if False:
                 yield ""
@@ -349,10 +349,10 @@ class TestExecutionRoutes_EditMode:
 
         captured: list[object] = []
 
-        def capture(req: object, from_consumer_id: object) -> None:  # noqa: ARG001
+        def capture(req: object, from_consumer_id: object) -> None:  # ruff: ignore[unused-function-parameter]
             captured.append(req)
 
-        async def empty_stream(self: object):  # noqa: ARG001
+        async def empty_stream(self: object):  # ruff: ignore[unused-function-parameter]
             if False:
                 yield ""  # makes this an async generator that yields nothing
 
@@ -434,10 +434,10 @@ class TestExecutionRoutes_EditMode:
 
         captured: list[object] = []
 
-        def capture(req: object, from_consumer_id: object) -> None:  # noqa: ARG001
+        def capture(req: object, from_consumer_id: object) -> None:  # ruff: ignore[unused-function-parameter]
             captured.append(req)
 
-        async def empty_stream(self: object):  # noqa: ARG001
+        async def empty_stream(self: object):  # ruff: ignore[unused-function-parameter]
             if False:
                 yield ""
 

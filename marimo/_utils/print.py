@@ -19,4 +19,4 @@ def print_(*args: Any, **kwargs: Any) -> None:
 
         click.echo(*args, **kwargs)
     except ImportError:
-        print(*args, **kwargs)  # noqa: T201
+        print(*args, **kwargs)  # ruff: ignore[print]

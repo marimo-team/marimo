@@ -149,7 +149,7 @@ class TestTopLevelExtraction:
     @staticmethod
     def test_decorator_reversed(app) -> None:
         with app.setup:
-            from collections.abc import Callable  # noqa: TC003
+            from collections.abc import Callable  # ruff: ignore[typing-only-standard-library-import]
 
         @app.cell
         def second(wrap):
@@ -170,7 +170,7 @@ class TestTopLevelExtraction:
     @staticmethod
     def test_decorator(app) -> None:
         with app.setup:
-            from collections.abc import Callable  # noqa: TC003
+            from collections.abc import Callable  # ruff: ignore[typing-only-standard-library-import]
 
         @app.cell
         def first():
@@ -360,7 +360,7 @@ class TestTopLevelExtraction:
 
         @app.function
         def to_be_demoted():
-            return value + 1  # type: ignore # noqa: F821
+            return value + 1  # type: ignore # ruff: ignore[undefined-name]
 
         extraction = TopLevelExtraction.from_app(InternalApp(app))
         assert [

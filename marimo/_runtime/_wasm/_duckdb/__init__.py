@@ -705,14 +705,14 @@ def _require_pandas() -> None:
     DependencyManager.pandas.require(
         "to read remote DuckDB file sources in WASM"
     )
-    import pandas  # noqa: F401
+    import pandas  # ruff: ignore[unused-import]
 
 
 def _require_sqlglot() -> None:
     DependencyManager.sqlglot.require(
         "to rewrite remote DuckDB SQL sources in WASM"
     )
-    import sqlglot  # noqa: F401
+    import sqlglot  # ruff: ignore[unused-import]
 
 
 def _query_may_contain_remote_file_source(query: str) -> bool:

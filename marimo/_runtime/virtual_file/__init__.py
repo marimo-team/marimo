@@ -26,7 +26,7 @@ from marimo._runtime.virtual_file.virtual_file import (
     read_virtual_file_chunked,
 )
 
-__all__ = [  # noqa: RUF022
+__all__ = [  # ruff: ignore[unsorted-dunder-all]
     # Storage
     "VirtualFileReader",
     "VirtualFileStorage",

@@ -58,7 +58,7 @@ def _is_missing(value: Any) -> bool:
     if value is None:
         return True
     try:
-        return bool(value != value)  # noqa: PLR0124
+        return bool(value != value)  # ruff: ignore[comparison-with-itself]
     except (TypeError, ValueError):
         return False
 

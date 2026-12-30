@@ -344,7 +344,7 @@ class ProjectConfigReader(ConfigReader):
         return copy.deepcopy(self._read_config())
 
     # Source changes are picked up after a server restart.
-    @lru_cache(maxsize=2)  # noqa: B019
+    @lru_cache(maxsize=2)  # ruff: ignore[cached-instance-method]
     def _read_config(self) -> PartialMarimoConfig:
         try:
             if self.config_path is None:
@@ -610,7 +610,7 @@ class ScriptConfigReader(ConfigReader):
         return copy.deepcopy(self._read_config())
 
     # Source changes are picked up after a server restart.
-    @lru_cache(maxsize=2)  # noqa: B019
+    @lru_cache(maxsize=2)  # ruff: ignore[cached-instance-method]
     def _read_config(self) -> PartialMarimoConfig:
         if self.filename is None:
             return {}

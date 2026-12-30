@@ -233,7 +233,7 @@ def test_inspect_repr_md() -> None:
 def test_inspect_repr_md_error() -> None:
     class ReprError:
         def __repr__(self):
-            raise Exception("repr error")  # noqa: TRY002
+            raise Exception("repr error")  # ruff: ignore[raise-exception-or-base-exception]
 
     result = inspect(ReprError())
     md = result._repr_md_()

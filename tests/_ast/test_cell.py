@@ -414,8 +414,8 @@ class TestCellRun:
     def test_mismatch_args(app, caplog) -> None:
         # poor practice, but possible cell.
         @app.cell
-        def basic(lots, of_, incorrect, args):  # noqa: ARG001
-            1  # noqa: B018
+        def basic(lots, of_, incorrect, args):  # ruff: ignore[unused-function-parameter]
+            1  # ruff: ignore[useless-expression]
 
         assert basic.run() == (1, {})
         assert len(caplog.records) == 0
@@ -431,10 +431,10 @@ class TestCellRun:
         def cyclic():
             a = 1
             if False:
-                a = b  # noqa: F821
+                a = b  # ruff: ignore[undefined-name]
             else:
                 b = a
-            b  # noqa: B018
+            b  # ruff: ignore[useless-expression]
 
         assert cyclic.run() == (1, {"a": 1, "b": 1})
         assert cyclic() == 1
@@ -455,7 +455,7 @@ class TestReusableCell:
         def uses_setup(y):
             # non transitive
             x = y - z
-            x  # noqa: B018
+            x  # ruff: ignore[useless-expression]
 
         output, defs = uses_setup.run()
         assert output == 0
@@ -483,7 +483,7 @@ class TestReusableCell:
         @app.cell
         def uses_setup(y):
             z = y - x
-            z  # noqa: B018
+            z  # ruff: ignore[useless-expression]
 
         output, defs = uses_setup.run()
         assert output == 0
@@ -518,7 +518,7 @@ class TestReusableCell:
         @app.cell
         def uses_setup(y):
             z = 0 * something_normally_scoped_for_a() + y - x
-            z  # noqa: B018
+            z  # ruff: ignore[useless-expression]
 
         output, defs = uses_setup.run()
         assert output == 0

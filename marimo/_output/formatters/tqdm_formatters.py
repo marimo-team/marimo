@@ -14,9 +14,9 @@ class ProgressBarTqdmPatch(progress_bar[S]):
     def __init__(self, *args: Any, **kwargs: Any):
         # Partial translation from tqdm to our native progress bar;
         # uses API of tqdm v4.66.4, likely backward compatible.
-        iterable: Any = kwargs.get("iterable", None)
-        desc: str | None = kwargs.get("desc", None)
-        total: int | None = kwargs.get("total", None)
+        iterable: Any = kwargs.get("iterable")
+        desc: str | None = kwargs.get("desc")
+        total: int | None = kwargs.get("total")
 
         # In case args were used
         if args:

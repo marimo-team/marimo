@@ -356,7 +356,7 @@ def request_shutdown() -> None:
         try:
             process.kill()
         # Shutdown is best effort; continue cleaning up remaining workers.
-        except Exception:  # noqa: S112
+        except Exception:  # ruff: ignore[try-except-continue]
             continue
     for thread in list(live_threads):
         task = getattr(thread, "_task", None)

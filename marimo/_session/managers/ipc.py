@@ -489,7 +489,7 @@ class IPCKernelManagerImpl(KernelManager):
                     phase="starting-kernel", logs="", log_mode="replace"
                 )
             )
-            self._process = subprocess.Popen(  # noqa: ASYNC220 — owns the child before yielding
+            self._process = subprocess.Popen(  # ruff: ignore[create-subprocess-in-async-function] — owns the child before yielding
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,

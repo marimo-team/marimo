@@ -25,7 +25,7 @@ def timer(func: Callable[P, T]) -> Callable[P, T]:
         result = func(*args, **kwargs)
         end_time = time.perf_counter()
         execution_time = end_time - start_time
-        print(f"{func.__name__} took {execution_time:.4f} seconds to execute")  # noqa: T201
+        print(f"{func.__name__} took {execution_time:.4f} seconds to execute")  # ruff: ignore[print]
         return result
 
     return wrapper

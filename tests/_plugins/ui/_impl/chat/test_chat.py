@@ -131,7 +131,7 @@ async def test_chat_send_prompt():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -167,7 +167,7 @@ async def test_chat_send_prompt_async_function():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -206,7 +206,7 @@ async def test_chat_send_prompt_async_generator():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -245,7 +245,7 @@ async def test_chat_streaming_sends_messages():
 
     chat = ui.chat(mock_streaming_model)
 
-    def capture_send_message(message: dict[str, object], buffers):  # noqa: ARG001
+    def capture_send_message(message: dict[str, object], buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
         # Don't actually send to avoid needing kernel context
 
@@ -297,7 +297,7 @@ async def test_chat_sync_generator_streaming():
 
     chat = ui.chat(mock_streaming_model)
 
-    def capture_send_message(message: dict[str, object], buffers):  # noqa: ARG001
+    def capture_send_message(message: dict[str, object], buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -351,7 +351,7 @@ async def test_chat_streaming_complete_response():
 
     chat = ui.chat(mock_streaming_model_with_empty_final)
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -601,7 +601,7 @@ def test_send_chat_message_helper():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -653,7 +653,7 @@ def test_send_chat_message_with_dict_content():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -681,7 +681,7 @@ def test_send_chat_message_with_none_content():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -741,7 +741,7 @@ async def test_vercel_messages_streaming(use_async: bool):
     custom_model = async_model if use_async else sync_model
     chat = ui.chat(custom_model)
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -1014,7 +1014,7 @@ async def test_vercel_messages_with_pydantic_chunks(use_async: bool):
     custom_model = async_model if use_async else sync_model
     chat = ui.chat(custom_model)
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -1190,7 +1190,7 @@ async def test_streaming_with_dict_chunks():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -1236,7 +1236,7 @@ async def test_chat_value_sync_non_generator():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -1282,7 +1282,7 @@ async def test_chat_value_sync_non_generator_with_rich_object():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -1356,7 +1356,7 @@ async def test_chat_value_async_non_generator():
 
     sent_messages: list[dict] = []
 
-    def capture_send_message(message: dict, buffers):  # noqa: ARG001
+    def capture_send_message(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture_send_message
@@ -1396,7 +1396,7 @@ async def test_chat_value_sync_generator_text():
     assert chat.value == []
 
     # Mock _send_message to avoid needing kernel context
-    chat._send_message = lambda message, buffers: None  # noqa: ARG005
+    chat._send_message = lambda message, buffers: None  # ruff: ignore[unused-lambda-parameter]
 
     request = SendMessageRequest(
         messages=[ChatMessage(role="user", content="Stream this")],
@@ -1436,7 +1436,7 @@ async def test_chat_value_async_generator_text():
     assert chat.value == []
 
     # Mock _send_message to avoid needing kernel context
-    chat._send_message = lambda message, buffers: None  # noqa: ARG005
+    chat._send_message = lambda message, buffers: None  # ruff: ignore[unused-lambda-parameter]
 
     request = SendMessageRequest(
         messages=[ChatMessage(role="user", content="Stream async")],
@@ -1477,7 +1477,7 @@ async def test_chat_value_sync_generator_dicts():
     assert chat.value == []
 
     # Mock _send_message to avoid needing kernel context
-    chat._send_message = lambda message, buffers: None  # noqa: ARG005
+    chat._send_message = lambda message, buffers: None  # ruff: ignore[unused-lambda-parameter]
 
     request = SendMessageRequest(
         messages=[ChatMessage(role="user", content="Send dicts")],
@@ -1519,7 +1519,7 @@ async def test_chat_value_async_generator_dicts():
     assert chat.value == []
 
     # Mock _send_message to avoid needing kernel context
-    chat._send_message = lambda message, buffers: None  # noqa: ARG005
+    chat._send_message = lambda message, buffers: None  # ruff: ignore[unused-lambda-parameter]
 
     request = SendMessageRequest(
         messages=[ChatMessage(role="user", content="Send async dicts")],
@@ -1593,7 +1593,7 @@ async def test_send_prompt_uses_request_id_as_message_id():
     chat = ui.chat(mock_model)
     sent_messages: list[dict] = []
 
-    def capture(message: dict, buffers):  # noqa: ARG001
+    def capture(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture
@@ -1624,7 +1624,7 @@ async def test_send_prompt_generates_request_id_when_missing():
     chat = ui.chat(mock_model)
     sent_messages: list[dict] = []
 
-    def capture(message: dict, buffers):  # noqa: ARG001
+    def capture(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture
@@ -1660,7 +1660,7 @@ async def test_cancel_prompt_interrupts_async_generator():
     chat = ui.chat(slow_model)
     sent_messages: list[dict] = []
 
-    def capture(message: dict, buffers):  # noqa: ARG001
+    def capture(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture
@@ -1716,7 +1716,7 @@ async def test_cancel_prompt_interrupts_sync_generator():
     chat = ui.chat(slow_sync_model)
     sent_messages: list[dict] = []
 
-    def capture(message: dict, buffers):  # noqa: ARG001
+    def capture(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture
@@ -1783,7 +1783,7 @@ async def test_cancel_prompt_emits_reasoning_end_for_open_block():
     chat = ui.chat(reasoning_model)
     sent_messages: list[dict] = []
 
-    def capture(message: dict, buffers):  # noqa: ARG001
+    def capture(message: dict, buffers):  # ruff: ignore[unused-function-parameter]
         sent_messages.append(message)
 
     chat._send_message = capture

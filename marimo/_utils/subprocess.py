@@ -257,7 +257,7 @@ def safe_popen(
             stderr=stderr,
             # Mirror Popen's signature for compatibility; current callers
             # retain the safe default of None.
-            preexec_fn=preexec_fn,  # noqa: PLW1509
+            preexec_fn=preexec_fn,  # ruff: ignore[subprocess-popen-preexec-fn]
             close_fds=close_fds,
             shell=shell,
             cwd=cwd,

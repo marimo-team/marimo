@@ -276,7 +276,7 @@ async def test_image_compare_local_file(
     k: Kernel, exec_req: ExecReqProvider
 ) -> None:
     # Use this test file itself as a dummy image
-    with open(__file__, encoding="utf-8") as f:  # noqa: ASYNC230
+    with open(__file__, encoding="utf-8") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         await k.run(
             [
                 exec_req.get(

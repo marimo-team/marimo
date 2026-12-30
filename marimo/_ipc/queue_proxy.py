@@ -39,8 +39,8 @@ class PushQueue(QueueType[T]):
     def put(
         self,
         obj: T,
-        block: bool = True,  # noqa: ARG002
-        timeout: float | None = None,  # noqa: ARG002
+        block: bool = True,  # ruff: ignore[unused-method-parameter]
+        timeout: float | None = None,  # ruff: ignore[unused-method-parameter]
     ) -> None:
         """Put an item into the queue."""
         self.socket.send(msgspec.msgpack.encode(obj))

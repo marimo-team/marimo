@@ -542,7 +542,7 @@ export function models(
 # AUTO-GENERATED FILE — DO NOT EDIT.
 # Generated from packages/host-protocol.
 # Regenerate with \`${options.command}\`.
-# ruff: noqa: TC003 - msgspec resolves annotations at runtime
+# ruff: file-ignore[typing-only-standard-library-import] - msgspec resolves annotations at runtime
 
 from __future__ import annotations
 

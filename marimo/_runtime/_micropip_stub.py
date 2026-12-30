@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 
 # Match micropip's public signatures even for arguments the fallback ignores.
-# ruff: noqa: ARG001
+# ruff: file-ignore[unused-function-parameter]
 
 
 def _warn_uninstalled(prefix: str = "") -> None:
@@ -28,7 +28,7 @@ async def install(
     _warn_uninstalled(prefix=f"{requirements} was not installed: ")
 
 
-def list() -> None:  # noqa: A001
+def list() -> None:  # ruff: ignore[builtin-variable-shadowing]
     _warn_uninstalled()
 
 

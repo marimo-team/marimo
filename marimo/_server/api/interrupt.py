@@ -79,7 +79,7 @@ class InterruptHandler:
             # Windows
             signal.signal(
                 signal.SIGINT,
-                lambda signum, frame: self._interrupt_handler(),  # noqa: ARG005
+                lambda signum, frame: self._interrupt_handler(),  # ruff: ignore[unused-lambda-parameter]
             )
 
     def _remove_interrupt_handler(self) -> None:

@@ -170,7 +170,7 @@ def _enrich_branded_types(
         try:
             hints = typing.get_type_hints(struct_cls)
         # Some models contain references that cannot be resolved here.
-        except Exception:  # noqa: S112
+        except Exception:  # ruff: ignore[try-except-continue]
             continue
 
         field_to_schema_key: dict[str, str] = {}

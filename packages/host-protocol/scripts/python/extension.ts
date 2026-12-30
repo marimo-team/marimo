@@ -103,7 +103,7 @@ ${cases.join("\n")}
   return `# Copyright 2026 Marimo. All rights reserved.
 # AUTO-GENERATED FILE — DO NOT EDIT.
 # Regenerate with \`${command}\`.
-# ruff: noqa: TC003 - msgspec resolves annotations at runtime
+# ruff: file-ignore[typing-only-standard-library-import] - msgspec resolves annotations at runtime
 """Python bindings for the \`${extension.name}\` notebook extension.
 
 Each operation defines a \`Call\` type for its decoded request and a

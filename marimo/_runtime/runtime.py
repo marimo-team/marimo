@@ -2304,7 +2304,7 @@ class Kernel:
             if cell is None:
                 try:
                     cell = compile_cell(request.code, cell_id=request.cell_id)
-                except Exception:  # noqa: S112
+                except Exception:  # ruff: ignore[try-except-continue]
                     # Graph mutation reports compilation failures.
                     continue
                 if request.cell_id in self._pending_execution_requests:

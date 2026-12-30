@@ -186,7 +186,7 @@ class TestFormatExceptionMessage:
         """Python's "Did you mean: ..." suggestion is kept (str() drops it)."""
         aaa = 1
         with pytest.raises(NameError) as excinfo:
-            print(aa)  # type: ignore[name-defined]  # noqa: F821
+            print(aa)  # type: ignore[name-defined]  # ruff: ignore[undefined-name]
         msg = format_exception_message(excinfo.value)
         # The base message is stable across all supported Python versions.
         assert msg.startswith("name 'aa' is not defined")

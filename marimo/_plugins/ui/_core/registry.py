@@ -81,7 +81,8 @@ class UIElementRegistry:
             if (
                 isinstance(value, UIElement)
                 and self._has_parent_id(value, object_id)
-                or isinstance(value, _Namespace)
+            ) or (
+                isinstance(value, _Namespace)
                 and self._find_bindings_in_namespace(object_id, value)
             ):
                 bindings.add(name)
@@ -106,7 +107,7 @@ class UIElementRegistry:
         if defs is None:
             defs = set(glbls.keys())
         for binding in defs:
-            lookup = glbls.get(binding, None)
+            lookup = glbls.get(binding)
             if isinstance(lookup, UIElement):
                 self._register_bindings(lookup._id, glbls)
 

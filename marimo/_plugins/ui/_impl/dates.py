@@ -173,7 +173,7 @@ class date(UIElement[str, dt.date]):
         if isinstance(value, dt.date):
             return value
         # This is date-only input; preserve `strptime`'s accepted formats.
-        return dt.datetime.strptime(  # noqa: DTZ007
+        return dt.datetime.strptime(  # ruff: ignore[call-datetime-strptime-without-zone]
             value, self.DATE_FORMAT
         ).date()
 
@@ -272,7 +272,7 @@ class datetime(UIElement[str | None, dt.datetime | None]):
         if value is None:
             if start is None and stop is None:
                 # HTML datetime-local values intentionally use local naïve time.
-                value = dt.datetime.today()  # noqa: DTZ002
+                value = dt.datetime.today()  # ruff: ignore[call-datetime-today]
             elif start is not None:
                 value = start
             else:
@@ -344,7 +344,7 @@ class datetime(UIElement[str | None, dt.datetime | None]):
             try:
                 # The browser's datetime-local input intentionally represents
                 # wall-clock time without a timezone.
-                return dt.datetime.strptime(value, fmt)  # noqa: DTZ007
+                return dt.datetime.strptime(value, fmt)  # ruff: ignore[call-datetime-strptime-without-zone]
             except ValueError:
                 pass
         raise ValueError(f"Invalid datetime format: {value}")
@@ -515,7 +515,7 @@ class date_range(UIElement[tuple[str, str], tuple[dt.date, dt.date]]):
         if isinstance(value, dt.date):
             return value
         # This is date-only input; preserve `strptime`'s accepted formats.
-        return dt.datetime.strptime(  # noqa: DTZ007
+        return dt.datetime.strptime(  # ruff: ignore[call-datetime-strptime-without-zone]
             value, self.DATEFORMAT
         ).date()
 

@@ -119,7 +119,7 @@ class RunModeResumeStrategy(SessionResumeStrategy):
     def try_resume(
         self,
         new_session_id: SessionId,
-        file_key: MarimoFileKey,  # noqa: ARG002
+        file_key: MarimoFileKey,  # ruff: ignore[unused-method-parameter]
     ) -> Session | None:
         """Try to resume a session with matching ID if orphaned."""
         session = self._repository.get_sync(new_session_id)

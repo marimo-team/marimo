@@ -431,7 +431,7 @@ x = as_marimo_element.count
 
     @staticmethod
     def test_widget_constructed_off_cell_raises_and_leaves_no_comm(
-        k: Kernel,  # noqa: ARG004
+        k: Kernel,  # ruff: ignore[unused-static-method-parameter]
     ) -> None:
         # A plain thread that restored the kernel's runtime context while no
         # cell is running cannot build a widget, because no cell can

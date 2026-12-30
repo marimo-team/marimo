@@ -254,7 +254,7 @@ class ChatMessage(msgspec.Struct, dict=True):
                         part, cls=PartType, allow_unknown_keys=True
                     )
                 # Each parser is expected to reject incompatible part types.
-                except Exception:  # noqa: S112
+                except Exception:  # ruff: ignore[try-except-continue]
                     continue
             return cast(ChatPart, part)
 

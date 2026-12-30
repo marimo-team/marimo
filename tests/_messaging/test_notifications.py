@@ -65,7 +65,7 @@ def test_value_html() -> None:
 def test_variable_value_broken_str() -> None:
     class Broken:
         def __str__(self) -> str:
-            raise BaseException  # noqa: TRY002
+            raise BaseException  # ruff: ignore[raise-exception-or-base-exception]
 
     variable_value = create_variable_value(name="o", value=Broken())
     assert variable_value.datatype == "Broken"

@@ -1889,7 +1889,7 @@ def test_convert_privatization_keeps_parameter_and_body_consistent():
     assert "_n = 5" in first
 
     namespace: dict[str, object] = {}
-    exec(first, namespace)  # noqa: S102
+    exec(first, namespace)  # ruff: ignore[exec]
     assert namespace["double"](3) == 6  # type: ignore[operator]
 
 

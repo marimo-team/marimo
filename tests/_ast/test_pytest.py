@@ -129,7 +129,7 @@ def test_cell_fixtures_work(mo_fixture):
 )
 @app.cell
 def test_cell_missing_refs_fail():
-    assert mo.app_meta().mode == "test"  # noqa: F821
+    assert mo.app_meta().mode == "test"  # ruff: ignore[undefined-name]
 
 
 @pytest.mark.xfail(
@@ -138,7 +138,7 @@ def test_cell_missing_refs_fail():
     strict=True,
 )
 @app.cell
-def test_cell_extra_refs_fail(mo):  # noqa: ARG001
+def test_cell_extra_refs_fail(mo):  # ruff: ignore[unused-function-parameter]
     assert True
 
 
@@ -148,8 +148,8 @@ def test_cell_extra_refs_fail(mo):  # noqa: ARG001
     strict=True,
 )
 @app.cell
-def test_cell_args_resolved_by_name(mo):  # noqa: ARG001
-    assert x  # noqa: F821
+def test_cell_args_resolved_by_name(mo):  # ruff: ignore[unused-function-parameter]
+    assert x  # ruff: ignore[undefined-name]
 
 
 @app.cell

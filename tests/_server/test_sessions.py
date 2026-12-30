@@ -205,7 +205,7 @@ async def test_edit_kernel_streams_without_a_listening_port(
     kernel_manager.interrupt_kernel()
 
     async def receive_message() -> NotificationMessage:
-        while not kernel_manager.kernel_connection.poll():  # noqa: ASYNC110
+        while not kernel_manager.kernel_connection.poll():  # ruff: ignore[async-busy-wait]
             await asyncio.sleep(0.01)
         return deserialize_kernel_message(
             kernel_manager.kernel_connection.recv()
@@ -332,7 +332,7 @@ async def test_kernel_manager_interrupt(
 
     async def receive_message() -> NotificationMessage:
         # Keep waits cancellable instead of leaving recv() blocked in a thread.
-        while not kernel_manager.kernel_connection.poll():  # noqa: ASYNC110
+        while not kernel_manager.kernel_connection.poll():  # ruff: ignore[async-busy-wait]
             await asyncio.sleep(0.01)
         return deserialize_kernel_message(
             kernel_manager.kernel_connection.recv()
@@ -602,7 +602,7 @@ async def test_kernel_manager_interrupt_reaches_subprocesses(
         kernel_manager.interrupt_kernel()
 
         deadline = time.time() + 10
-        while time.time() < deadline and not terminated(child_pid):  # noqa: ASYNC110
+        while time.time() < deadline and not terminated(child_pid):  # ruff: ignore[async-busy-wait]
             await asyncio.sleep(0.1)
         # The interrupt reaches subprocesses in the kernel's process group
         assert terminated(child_pid)
@@ -1359,7 +1359,7 @@ def __():
         await session_manager.shutdown()
         if new_path.exists():
             os.remove(new_path)
-        if tmp_path1.exists():  # noqa: ASYNC240
+        if tmp_path1.exists():  # ruff: ignore[blocking-path-call-in-async-function]
             os.remove(tmp_path1)
 
 

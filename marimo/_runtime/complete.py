@@ -239,7 +239,7 @@ def _param_types_from_signatures(
         try:
             type_hint = cast(str, param.get_type_hint())
         # Jedi may not be able to resolve every parameter's type hint.
-        except Exception:  # noqa: S112
+        except Exception:  # ruff: ignore[try-except-continue]
             continue
         if type_hint:
             param_types[param.name] = type_hint

@@ -64,8 +64,8 @@ def test_queued_distributor() -> None:
     # Define two mock consumer functions
     l1 = []
     l2 = []
-    consumer1 = lambda msg: l1.append(msg)  # noqa: E731
-    consumer2 = lambda msg: l2.append(msg)  # noqa: E731
+    consumer1 = lambda msg: l1.append(msg)  # ruff: ignore[lambda-assignment]
+    consumer2 = lambda msg: l2.append(msg)  # ruff: ignore[lambda-assignment]
 
     # Add the consumers to the distributor
     dispose = distributor.add_consumer(consumer1)

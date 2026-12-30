@@ -162,7 +162,7 @@ def _echo_or_print(*args: Any, **kwargs: Any) -> None:
 
         click.echo(*args, **kwargs)
     except ModuleNotFoundError:
-        print(*args, **kwargs)  # noqa: T201
+        print(*args, **kwargs)  # ruff: ignore[print]
 
 
 def _target_encoding(kwargs: dict[str, Any]) -> str:

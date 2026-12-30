@@ -60,7 +60,7 @@ async def test_polling_file_watcher() -> None:
 
     # Wait a bit and then modify the file
     await asyncio.sleep(0.2)
-    with open(tmp_path, "w") as f:  # noqa: ASYNC230
+    with open(tmp_path, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("modification")
 
     # Wait for the watcher to detect the change
@@ -114,7 +114,7 @@ async def test_file_watcher_manager() -> None:
 
         # Modify file1
         await asyncio.sleep(0.2)
-        with open(tmp_path1, "w") as f:  # noqa: ASYNC230
+        with open(tmp_path1, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             f.write("modification1")
 
         # Wait for callbacks
@@ -137,7 +137,7 @@ async def test_file_watcher_manager() -> None:
         await asyncio.sleep(0.05)
 
         # Modify file1 again
-        with open(tmp_path1, "w") as f:  # noqa: ASYNC230
+        with open(tmp_path1, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             f.write("modification2")
 
         # Wait for callbacks
@@ -149,7 +149,7 @@ async def test_file_watcher_manager() -> None:
         assert len(callback3_calls) == 0
 
         # Modify file2
-        with open(tmp_path2, "w") as f:  # noqa: ASYNC230
+        with open(tmp_path2, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             f.write("modification3")
 
         # Wait for callbacks
@@ -166,9 +166,9 @@ async def test_file_watcher_manager() -> None:
         manager.remove_callback(tmp_path2, callback3)
 
         # Modify both files
-        with open(tmp_path1, "w") as f:  # noqa: ASYNC230
+        with open(tmp_path1, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             f.write("modification4")
-        with open(tmp_path2, "w") as f:  # noqa: ASYNC230
+        with open(tmp_path2, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             f.write("modification4")
 
         # Wait for potential callbacks (negative assertion — keep a fixed
@@ -212,7 +212,7 @@ async def test_polling_file_watcher_transient_missing(tmp_path: Path) -> None:
     # Simulate vim-style save: delete original, then recreate
     os.remove(tmp_file)
     await asyncio.sleep(0.1)  # File is missing for a poll cycle
-    with open(tmp_file, "w") as f:  # noqa: ASYNC230
+    with open(tmp_file, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
         f.write("updated content")
 
     # Wait for the watcher to detect the change
@@ -291,7 +291,7 @@ async def test_watchdog_file_moved() -> None:
 
         # Simulate Claude Code save pattern: create temp file and move it
         temp_save_path = tmp_path.parent / f"{tmp_path.name}.tmp.12345"
-        with open(temp_save_path, "w") as f:  # noqa: ASYNC230
+        with open(temp_save_path, "w") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             f.write("modified content")
 
         # Move temp file to target (simulating atomic save)

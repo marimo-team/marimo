@@ -113,7 +113,7 @@ class NotebookWorkspace(abc.ABC):
         del path
         return False
 
-    def invalidate(self) -> None:  # noqa: B027 — intentional no-op default
+    def invalidate(self) -> None:  # ruff: ignore[empty-method-without-abstract-decorator] — intentional no-op default
         """Invalidate any cached listing.
 
         No-op by default. `DirectoryWorkspace` overrides.

@@ -265,7 +265,7 @@ def flatten(
     )
 
     def unflatten_with_validation(vector: list[Any]) -> STRUCT_TYPE:
-        if type(vector) != list:  # noqa: E721
+        if type(vector) != list:  # ruff: ignore[type-comparison]
             raise ValueError(
                 "unflatten function requires a list as input, "
                 + f" but got {type(list)}"

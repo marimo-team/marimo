@@ -107,8 +107,8 @@ def tracked_loaders(monkeypatch: pytest.MonkeyPatch) -> list[LazyLoader]:
 @pytest.fixture
 def caching_kernel(
     mocked_kernel: MockedKernel,
-    cache_dir: Path,  # noqa: ARG001 — needed for side effect
-    tracked_loaders: list[LazyLoader],  # noqa: ARG001 — needed for side effect
+    cache_dir: Path,  # ruff: ignore[unused-function-parameter] — needed for side effect
+    tracked_loaders: list[LazyLoader],  # ruff: ignore[unused-function-parameter] — needed for side effect
 ) -> MockedKernel:
     """A kernel with cache_cells enabled and a tmp cache dir."""
     # Deep-copy so we don't mutate the shared DEFAULT_CONFIG dict.

@@ -208,7 +208,7 @@ def _try_tokenize(
     readline = io.StringIO(source, newline=None).readline
     try:
         for tok in tokenize_mod.generate_tokens(readline):
-            tokens.append(tok)  # noqa: PERF402
+            tokens.append(tok)  # ruff: ignore[manual-list-copy]
     except tokenize_mod.TokenError as e:
         return tokens, (
             e.args[1][0]

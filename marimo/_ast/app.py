@@ -168,7 +168,7 @@ class _SetupContext:
         self,
         *,
         hide_code: bool = False,
-        **kwargs: Any,  # noqa: ARG002
+        **kwargs: Any,  # ruff: ignore[unused-method-parameter]
     ) -> _SetupContext:
         """When called with parameters, update the setup cell config.
 
@@ -274,7 +274,7 @@ class App:
 
         # Filename is derived from the callsite of the app
         # unless explicitly set (e.g. for static loading case)
-        self._filename: str | None = kwargs.get("_filename", None)
+        self._filename: str | None = kwargs.get("_filename")
         if self._filename is None:
             try:
                 self._filename = inspect.getfile(inspect.stack()[1].frame)
