@@ -1210,13 +1210,19 @@ class Renamer:
     the notebook is assumed to run top-to-bottom.
     """
 
-    def __init__(self, cell_remappings: dict[int, dict[str, str]]) -> None:
+    def __init__(
+        self,
+        cell_remappings: dict[int, dict[str, str]],
+        seeded_by_cell: dict[int, set[str]] | None = None,
+    ) -> None:
         self.cell_remappings = cell_remappings
+        self.seeded_by_cell = seeded_by_cell or {}
         self.made_changes = False
 
     def _maybe_rename(self, cell: int, name: str, is_reference: bool) -> str:
         latest_mapping: dict[str, str] = {}
-        until = cell if is_reference else cell + 1
+        seeded = name in self.seeded_by_cell.get(cell, ())
+        until = cell + 1 if (not is_reference or seeded) else cell
         for idx in range(until):
             if (
                 idx in self.cell_remappings
@@ -1284,7 +1290,12 @@ class PrivateRenamer(Renamer):
         return self._mapping.get(name, name)
 
 
-def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
+def _rename_in_scope(
+    source: str,
+    cell_idx: int,
+    renamer: Renamer,
+    seed_assignments: list[tuple[str, str]] | None = None,
+) -> str:
     """Rename top-level names in `source`. Inner scopes that rebind a name
     are left alone.
 
@@ -1333,6 +1344,34 @@ def _rename_in_scope(source: str, cell_idx: int, renamer: Renamer) -> str:
         # NB. the visitor raises on constructs marimo rejects, such as
         # `import *`. Keep the cell as-is.
         return source
+
+    if seed_assignments:
+        assert isinstance(new_tree, ast.Module)
+        insert_idx = 0
+        body = new_tree.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            insert_idx = 1
+        while (
+            insert_idx < len(body)
+            and isinstance(stmt := body[insert_idx], ast.ImportFrom)
+            and stmt.module == "__future__"
+        ):
+            insert_idx += 1
+        seeds: list[ast.stmt] = [
+            ast.Assign(
+                targets=[ast.Name(id=new_name, ctx=ast.Store())],
+                value=ast.Name(id=prev_name, ctx=ast.Load()),
+            )
+            for new_name, prev_name in seed_assignments
+        ]
+        body[insert_idx:insert_idx] = seeds
+        ast.fix_missing_locations(new_tree)
+        renamer.made_changes = True
 
     if not renamer.made_changes:
         return source
@@ -1463,6 +1502,47 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
                 )
         return name_mappings
 
+    def control_flow_redefined_names(
+        source: str, candidate_names: set[str]
+    ) -> list[str]:
+        if not candidate_names:
+            return []
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return []
+
+        control_flow_types: tuple[type[ast.stmt], ...] = (
+            ast.For,
+            ast.AsyncFor,
+            ast.While,
+            ast.If,
+            ast.Try,
+            ast.With,
+            ast.AsyncWith,
+            ast.Match,
+        )
+        if hasattr(ast, "TryStar"):
+            control_flow_types = (*control_flow_types, ast.TryStar)
+
+        seen_unconditional: set[str] = set()
+        seeded: list[str] = []
+        seeded_set: set[str] = set()
+        for stmt in tree.body:
+            stmt_defs = [
+                d
+                for d in find_definitions(stmt)
+                if d in candidate_names and d not in seen_unconditional
+            ]
+            if isinstance(stmt, control_flow_types):
+                for d in stmt_defs:
+                    if d not in seeded_set:
+                        seeded.append(d)
+                        seeded_set.add(d)
+            elif not (isinstance(stmt, ast.AnnAssign) and stmt.value is None):
+                seen_unconditional.update(stmt_defs)
+        return seeded
+
     definitions = get_definitions(sources)
     duplicates = get_duplicates(definitions)
 
@@ -1487,8 +1567,32 @@ def transform_duplicate_definitions(sources: list[str]) -> list[str]:
     sources = _transform_aug_assign(sources)
 
     name_mappings = create_name_mappings(duplicates, set(definitions.keys()))
+    seeded_names_by_cell = {
+        cell_idx: control_flow_redefined_names(
+            source, set(name_mappings.get(cell_idx, ()))
+        )
+        for cell_idx, source in enumerate(sources)
+    }
+    seeded_by_cell = {
+        cell_idx: set(names)
+        for cell_idx, names in seeded_names_by_cell.items()
+    }
+    prev_renamer = Renamer(name_mappings)
     return [
-        _rename_in_scope(source, cell_idx, Renamer(name_mappings))
+        _rename_in_scope(
+            source,
+            cell_idx,
+            Renamer(name_mappings, seeded_by_cell=seeded_by_cell),
+            seed_assignments=[
+                (
+                    name_mappings[cell_idx][name],
+                    prev_renamer._maybe_rename(
+                        cell_idx, name, is_reference=True
+                    ),
+                )
+                for name in seeded_names_by_cell[cell_idx]
+            ],
+        )
         for cell_idx, source in enumerate(sources)
     ]
 

@@ -1981,3 +1981,250 @@ def test_rename_in_scope_returns_source_verbatim_when_unchanged(
     renamer = PrivateRenamer(mapping)
     assert _rename_in_scope(source, 0, renamer) is source
     assert not renamer.made_changes
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        pytest.param(
+            [
+                """
+                total = 0
+                """,
+                """
+                for n in [1, 2, 3]:
+                    total = total + n
+                res = total
+                """,
+            ],
+            [
+                """
+                total = 0
+                """,
+                """
+                total_1 = total
+                for n in [1, 2, 3]:
+                    total_1 = total_1 + n
+                res = total_1
+                """,
+            ],
+            id="for-loop-accumulates-prior-cell-var",
+        ),
+        pytest.param(
+            [
+                """
+                total = 0
+                """,
+                """
+                for n in [1, 2, 3]:
+                    total += n
+                res = total
+                """,
+            ],
+            [
+                """
+                total = 0
+                """,
+                """
+                total_1 = total
+                for n in [1, 2, 3]:
+                    total_1 = total_1 + n
+                res = total_1
+                """,
+            ],
+            id="for-loop-augassign-prior-cell-var",
+        ),
+        pytest.param(
+            [
+                """
+                x = 5
+                """,
+                """
+                if x > 10:
+                    x = 10
+                res = x
+                """,
+            ],
+            [
+                """
+                x = 5
+                """,
+                """
+                x_1 = x
+                if x_1 > 10:
+                    x_1 = 10
+                res = x_1
+                """,
+            ],
+            id="conditional-redefinition-prior-cell-var",
+        ),
+        pytest.param(
+            [
+                """
+                total = 0
+                """,
+                """
+                total = 10
+                """,
+                """
+                for n in [1, 2, 3]:
+                    total = total + n
+                res = total
+                """,
+            ],
+            [
+                """
+                total = 0
+                """,
+                """
+                total_1 = 10
+                """,
+                """
+                total_2 = total_1
+                for n in [1, 2, 3]:
+                    total_2 = total_2 + n
+                res = total_2
+                """,
+            ],
+            id="chained-redefinition-before-loop",
+        ),
+        pytest.param(
+            [
+                """
+                count = 3
+                """,
+                """
+                while count > 0:
+                    count = count - 1
+                res = count
+                """,
+            ],
+            [
+                """
+                count = 3
+                """,
+                """
+                count_1 = count
+                while count_1 > 0:
+                    count_1 = count_1 - 1
+                res = count_1
+                """,
+            ],
+            id="while-loop-mutates-prior-cell-var",
+        ),
+        pytest.param(
+            [
+                """
+                x = 100
+                """,
+                """
+                x = 0
+                for n in [1, 2, 3]:
+                    x = x + n
+                res = x
+                """,
+            ],
+            [
+                """
+                x = 100
+                """,
+                """
+                x_1 = 0
+                for n in [1, 2, 3]:
+                    x_1 = x_1 + n
+                res = x_1
+                """,
+            ],
+            id="unconditional-def-before-loop-no-seed",
+        ),
+        pytest.param(
+            [
+                """
+                x = 1
+                """,
+                """
+                \"\"\"Cell docstring.\"\"\"
+                from __future__ import annotations
+
+                if x > 0:
+                    x = 2
+                res = x
+                """,
+            ],
+            [
+                """
+                x = 1
+                """,
+                """
+                \"\"\"Cell docstring.\"\"\"
+                from __future__ import annotations
+                x_1 = x
+
+                if x_1 > 0:
+                    x_1 = 2
+                res = x_1
+                """,
+            ],
+            id="seed-inserted-after-docstring-and-future-import",
+        ),
+    ],
+)
+def test_transform_duplicate_definitions_control_flow_seed(
+    sources: list[str], expected: list[str]
+) -> None:
+    transformed = transform_duplicate_definitions(dd(sources))
+    assert_sources_equal(transformed, expected)
+
+
+@pytest.mark.parametrize(
+    ("cell0", "cell1", "expected_res"),
+    [
+        (
+            "total = 0",
+            "for n in [1, 2, 3]:\n    total = total + n\nres = total",
+            6,
+        ),
+        ("total = 0", "for n in [1, 2, 3]:\n    total += n\nres = total", 6),
+        ("x = 5", "if x > 10:\n    x = 10\nres = x", 5),
+        ("x = 20", "if x > 10:\n    x = 10\nres = x", 10),
+    ],
+)
+def test_transform_duplicate_definitions_control_flow_executes(
+    cell0: str, cell1: str, expected_res: int
+) -> None:
+    transformed = transform_duplicate_definitions([cell0, cell1])
+    namespace: dict[str, object] = {}
+    for code in transformed:
+        exec(code, namespace)  # noqa: S102
+    assert namespace["res"] == expected_res
+
+
+def test_convert_ipynb_loop_accumulates_previous_cell_var() -> None:
+    notebook = {
+        "cells": [
+            {
+                "cell_type": "code",
+                "metadata": {},
+                "source": "total = 0",
+                "outputs": [],
+                "execution_count": None,
+            },
+            {
+                "cell_type": "code",
+                "metadata": {},
+                "source": "for n in [1, 2, 3]:\n    total = total + n\nres = total",
+                "outputs": [],
+                "execution_count": None,
+            },
+        ],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    result = convert_from_ipynb_to_notebook_ir(json.dumps(notebook))
+    assert "total_1 = total" in result.cells[1].code
+
+    namespace: dict[str, object] = {}
+    for cell in result.cells:
+        exec(cell.code, namespace)  # noqa: S102
+    assert namespace["res"] == 6
