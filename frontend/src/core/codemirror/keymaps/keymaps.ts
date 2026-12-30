@@ -29,6 +29,7 @@ import type { HotkeyProvider } from "@/core/hotkeys/hotkeys";
 import { logNever } from "@/utils/assertNever";
 import { once } from "@/utils/once";
 import { cellActionsState } from "../cells/state";
+import { expandSelection, shrinkSelection } from "../editing/expand-selection";
 import { vimKeymapExtension } from "./vim";
 
 export const KEYMAP_PRESETS = ["default", "vim"] as const;
@@ -39,9 +40,14 @@ export function keymapBundle(
 ): Extension[] {
   switch (config.preset) {
     case "default":
-      return [keymap.of(defaultKeymap()), keymap.of(overrideKeymap(hotkeys))];
+      return [
+        keymap.of(selectionKeymap(hotkeys)),
+        keymap.of(defaultKeymap()),
+        keymap.of(overrideKeymap(hotkeys)),
+      ];
     case "vim":
       return [
+        keymap.of(selectionKeymap(hotkeys)),
         keymap.of(defaultVimKeymap()),
         keymap.of(overrideKeymap(hotkeys)),
         // Add Enter back for insert mode only
@@ -125,6 +131,26 @@ const overrideKeymap = (keymap: HotkeyProvider): readonly KeyBinding[] => {
     },
   ];
 };
+
+// Placed before the default keymap and always consumed, even when the
+// command is a no-op: on Windows/Linux these keys would otherwise hit
+// selectSyntaxLeft/Right and change the selection outside the shrink history.
+const selectionKeymap = (keymap: HotkeyProvider): readonly KeyBinding[] => [
+  {
+    key: keymap.getHotkey("cell.expandSelection").key,
+    run: (view) => {
+      expandSelection(view);
+      return true;
+    },
+  },
+  {
+    key: keymap.getHotkey("cell.shrinkSelection").key,
+    run: (view) => {
+      shrinkSelection(view);
+      return true;
+    },
+  },
+];
 
 const defaultVimKeymap = once(() => {
   const toRemove = new Set([
