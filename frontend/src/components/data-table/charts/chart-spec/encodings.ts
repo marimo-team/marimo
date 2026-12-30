@@ -131,7 +131,10 @@ export function getColorEncoding(
     type: convertDataTypeToVega(selectedDataType),
     scale: getColorInScale(formValues),
     aggregate: getAggregate(aggregate, selectedDataType),
-    bin: getBinEncoding(chartType, selectedDataType, colorBin),
+    bin:
+      selectedDataType === "number"
+        ? getBinEncoding(chartType, selectedDataType, colorBin)
+        : undefined,
   };
 }
 

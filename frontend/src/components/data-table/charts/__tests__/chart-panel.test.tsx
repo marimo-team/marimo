@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor, within } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { Tooltip } from "radix-ui";
 import type { ComponentProps } from "react";
@@ -36,6 +36,106 @@ beforeAll(() => {
 });
 
 describe("ChartPanel", () => {
+  it("overrides the color encoding type independently of the axes", async () => {
+    const tableData = [{ x: 1, y: 2, group: 3 }];
+    const { getByRole, queryByRole } = render(
+      <Tooltip.Provider>
+        <ChartPanel
+          tableData={tableData}
+          chartConfig={{
+            general: {
+              xColumn: {
+                field: "x",
+                type: "number",
+                selectedDataType: "number",
+              },
+              yColumn: {
+                field: "y",
+                type: "number",
+                selectedDataType: "number",
+              },
+              colorByColumn: { field: "group", type: "integer" },
+            },
+          }}
+          chartType={ChartType.BAR}
+          saveChart={vi.fn()}
+          saveChartType={vi.fn()}
+          getDataUrl={vi
+            .fn()
+            .mockResolvedValue({ data_url: tableData, format: "json" })}
+          fieldTypes={[
+            ["x", ["number", "float64"]],
+            ["y", ["number", "float64"]],
+            ["group", ["integer", "int64"]],
+          ]}
+          isLargeDataset={false}
+        />
+      </Tooltip.Provider>,
+    );
+
+    const color = within(
+      getByRole("heading", { name: "Color by" }).closest("section")!,
+    );
+    const [colorColumn, aggregation] = color.getAllByRole("combobox");
+    const chooseOption = (trigger: HTMLElement, name: string | RegExp) => {
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      fireEvent.keyDown(getByRole("option", { name }), { key: "Enter" });
+    };
+    const expectEncoding = async (
+      field: string,
+      type: string,
+      aggregate?: string,
+    ) => {
+      await waitFor(() => {
+        expect(vi.mocked(LazyVegaEmbed).mock.lastCall?.[0].spec).toMatchObject({
+          encoding: {
+            x: { field: "x", type: "quantitative" },
+            y: { field: "y", type: "quantitative" },
+            color: { field, type, aggregate },
+          },
+        });
+      });
+    };
+
+    const dataType = color.getByRole("combobox", { name: "Data Type" });
+    expect(dataType).toHaveTextContent("Categorical");
+    await expectEncoding("group", "nominal");
+
+    fireEvent.keyDown(aggregation, {
+      key: "Enter",
+    });
+    expect(queryByRole("option", { name: /^Mean/ })).toBeNull();
+    fireEvent.keyDown(getByRole("option", { name: /^None/ }), { key: "Enter" });
+
+    chooseOption(colorColumn, "y");
+    expect(dataType).toHaveTextContent("Number");
+    await expectEncoding("y", "quantitative");
+
+    chooseOption(aggregation, /^Mean/);
+    expect(aggregation).toHaveTextContent("Mean");
+    await expectEncoding("y", "quantitative", "mean");
+
+    chooseOption(dataType, /^Categorical/);
+    expect(dataType).toHaveTextContent("Categorical");
+    await expectEncoding("y", "nominal");
+    expect(aggregation).toHaveTextContent("None");
+
+    chooseOption(dataType, /^Number/);
+    expect(aggregation).toHaveTextContent("Mean");
+    await expectEncoding("y", "quantitative", "mean");
+
+    chooseOption(dataType, /^Categorical/);
+
+    chooseOption(colorColumn, "group");
+    expect(dataType).toHaveTextContent("Number");
+    await expectEncoding("group", "quantitative", "mean");
+
+    chooseOption(colorColumn, "Count of records");
+    expect(color.queryByRole("combobox", { name: "Data Type" })).toBeNull();
+    chooseOption(colorColumn, "Clear");
+    expect(color.queryByRole("combobox", { name: "Data Type" })).toBeNull();
+  });
+
   it.each([undefined, null, []] as const)(
     "infers the full CSV through TablePanel without backend metadata (%s)",
     async (fieldTypes) => {

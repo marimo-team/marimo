@@ -277,19 +277,29 @@ export const ColorByAxis: React.FC = () => {
   const form = useFormContext<z.infer<typeof ChartSchema>>();
   const formValues = useWatch({ control: form.control });
   const colorByColumn = formValues.general?.colorByColumn;
-
-  const showBinFields = isNumberField(colorByColumn);
+  const defaultDataType = "string";
+  const column = colorByColumn && {
+    ...colorByColumn,
+    selectedDataType: colorByColumn.selectedDataType || defaultDataType,
+  };
 
   return (
     <FieldSection>
       <Title text="Color by" />
       <ColumnSelectorWithAggregation
         columnFieldName="general.colorByColumn.field"
-        column={colorByColumn}
+        column={column}
         columns={fields}
         binFieldName="color.bin.binned"
       />
-      {showBinFields && <BinFields fieldName="color" />}
+      {isNonCountField(column) && (
+        <DataTypeSelect
+          label="Data Type"
+          fieldName="general.colorByColumn.selectedDataType"
+          defaultValue={defaultDataType}
+        />
+      )}
+      {isNumberField(column) && <BinFields fieldName="color" />}
     </FieldSection>
   );
 };
