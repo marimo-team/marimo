@@ -245,22 +245,10 @@ def communicate_with_timeout(
 
 def _has_cgroup_cpu_limit() -> bool:
     """
-    Returns True/False whether the container has a CPU limit set.
+    Returns True/False whether the container has a usable CPU limit set.
     This function checks for both cgroups v1 and v2.
     """
-    try:
-        if os.path.exists(CGROUP_V2_CPU_MAX_FILE):
-            with open(CGROUP_V2_CPU_MAX_FILE, encoding="utf-8") as f:
-                parts = f.read().strip().split()
-            return bool(parts) and parts[0] != "max" and int(parts[0]) > 0
-        # Fallback to cgroup v1 (legacy)
-        if os.path.exists(CGROUP_V1_CPU_CFS_QUOTA_US_FILE):
-            with open(CGROUP_V1_CPU_CFS_QUOTA_US_FILE, encoding="utf-8") as f:
-                quota = int(f.read().strip())
-            return quota > 0
-    except (FileNotFoundError, PermissionError, ValueError):
-        pass
-    return False
+    return _get_cgroup_allocated_cores() is not None
 
 
 def get_cgroup_mem_stats() -> MemoryStats | None:

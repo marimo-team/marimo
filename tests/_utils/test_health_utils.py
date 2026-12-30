@@ -259,13 +259,46 @@ def test_cgroup_v1_cpu_unlimited_returns_none(
         assert get_cgroup_cpu_percent() is None
 
 
-def test_cgroup_cpu_zero_period_returns_none():
-    """Malformed zero period in cgroup files should not raise ZeroDivisionError."""
+@pytest.mark.parametrize(
+    "cpu_max",
+    ["100000 0\n", "100000 -100\n", "100000\n"],
+)
+def test_cgroup_v2_cpu_invalid_period_returns_none(
+    monkeypatch: pytest.MonkeyPatch, cpu_max: str
+):
+    """Malformed or non-positive periods should not report a usable limit."""
+    monkeypatch.setattr(health, "_LAST_CGROUP_CPU_SAMPLE", None)
     exists_fn, open_fn = _mock_cgroup_files(
-        {CGROUP_V2_CPU_MAX_FILE: "100000 0\n"}
+        {
+            CGROUP_V2_CPU_MAX_FILE: cpu_max,
+            CGROUP_V2_CPU_STAT_FILE: "usage_usec 5000000\n",
+        }
     )
     with (
         patch("os.path.exists", side_effect=exists_fn),
         patch("builtins.open", side_effect=open_fn),
     ):
         assert _get_cgroup_allocated_cores() is None
+        assert _has_cgroup_cpu_limit() is False
+        assert get_cgroup_cpu_percent() is None
+
+
+def test_cgroup_v1_cpu_zero_period_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """cgroup v1 with non-positive period should not report a usable limit."""
+    monkeypatch.setattr(health, "_LAST_CGROUP_CPU_SAMPLE", None)
+    exists_fn, open_fn = _mock_cgroup_files(
+        {
+            CGROUP_V1_CPU_CFS_QUOTA_US_FILE: "100000\n",
+            CGROUP_V1_CPU_CFS_PERIOD_US_FILE: "0\n",
+            CGROUP_V1_CPU_USAGE_FILE: "5000000000\n",
+        }
+    )
+    with (
+        patch("os.path.exists", side_effect=exists_fn),
+        patch("builtins.open", side_effect=open_fn),
+    ):
+        assert _get_cgroup_allocated_cores() is None
+        assert _has_cgroup_cpu_limit() is False
+        assert get_cgroup_cpu_percent() is None
