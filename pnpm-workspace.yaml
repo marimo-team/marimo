@@ -23,6 +23,10 @@ overrides:
   # dropdown and its styles, which don't need Toast UI or its DOMPurify 2.x.
   "@glideapps/glide-data-grid-cells@6.0.4-alpha24>@toast-ui/editor": "-"
   "@glideapps/glide-data-grid-cells@6.0.4-alpha24>@toast-ui/react-editor": "-"
+  # Glide ships precompiled styles. Only Linaria's build-time processors
+  # use minimatch, so the runtime doesn't need either copy.
+  "@linaria/react@6.3.0>minimatch": "-"
+  "@wyw-in-js/shared@0.6.0>minimatch": "-"
 patchedDependencies:
   "@glideapps/glide-data-grid-cells@6.0.4-alpha24": patches/glide-data-grid-cells@6.0.4-alpha24.patch
   html-to-image@1.11.13: patches/html-to-image@1.11.13.patch
