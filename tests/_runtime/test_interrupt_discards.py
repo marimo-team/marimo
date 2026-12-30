@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 from marimo._messaging.notification import CompletedRunNotification
 from marimo._runtime.commands import ExecuteCellCommand, ExecuteCellsCommand
+from marimo._runtime.control_flow import MarimoInterrupt
 from marimo._types.ids import CellId_t
 
 if TYPE_CHECKING:
@@ -45,19 +47,20 @@ async def test_a_host_run_queued_before_an_interrupt_still_runs(
     assert completed_runs(mocked_kernel) == ["succeeded"]
 
 
-async def test_a_browser_run_queued_before_an_interrupt_is_discarded(
+async def test_a_browser_run_queued_before_a_setup_interrupt_is_discarded(
     mocked_kernel: MockedKernel,
 ) -> None:
     k = mocked_kernel.k
-    queued_before_interrupt(mocked_kernel)
-
-    await k.handle_message(
-        ExecuteCellsCommand(
-            execution_requests=[
-                ExecuteCellCommand(cell_id=CellId_t("c"), code="x = 1")
-            ]
-        )
+    queued = ExecuteCellsCommand(
+        execution_requests=[
+            ExecuteCellCommand(cell_id=CellId_t("c"), code="x = 1")
+        ],
+        timestamp=1,
     )
+    with patch.object(k, "_read_inputs", side_effect=MarimoInterrupt):
+        await k.run([ExecuteCellCommand(cell_id=CellId_t("a"), code="pass")])
+
+    await k.handle_message(queued)
 
     assert "x" not in k.globals
     assert completed_runs(mocked_kernel) == ["interrupted"]

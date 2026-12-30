@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import signal
 import traceback
 from typing import Any
 
@@ -14,14 +15,18 @@ from marimo._messaging.errors import (
     Error,
     MarimoAncestorStoppedError,
     MarimoExceptionRaisedError,
+    MarimoInterruptionError,
     MarimoSQLError,
 )
 from marimo._messaging.notification import (
     CellNotification,
+    ExecutionNotification,
     InterruptedNotification,
 )
 from marimo._messaging.notification_utils import CellNotificationUtils
 from marimo._runtime.capture import capture_stderr
+from marimo._runtime.context import get_context
+from marimo._runtime.handlers import construct_interrupt_handler
 from marimo._runtime.runner.cell_runner import Runner
 from marimo._runtime.runner.hook_context import PostExecutionHookContext
 from marimo._runtime.runner.hooks import (
@@ -628,6 +633,48 @@ async def test_runner_interrupted_flag_flips_on_async_cell_cancellation(
         await runner.run(er.cell_id)
 
     assert runner.interrupted is True
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "marimo._runtime.runtime.Kernel._read_inputs",
+        "marimo._runtime.runtime.redirect_streams",
+        "marimo._runtime.runner.cell_runner.Runner.evaluate_interruptible",
+        "marimo._runtime.executor.executor.DefaultExecutor.execute_cell_async",
+    ],
+)
+async def test_interrupt_during_cell_setup(
+    mocked_kernel: MockedKernel, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    def interrupt(*_args: Any, **_kwargs: Any) -> None:
+        construct_interrupt_handler()(signal.SIGINT, None)
+        pytest.fail("Expected the active scheduler to interrupt the cell")
+
+    monkeypatch.setattr(target, interrupt)
+    await mocked_kernel.k.run_scratchpad("raise AssertionError('unreachable')")
+
+    events = mocked_kernel.stream.operations
+    (completed,) = [
+        op
+        for op in events
+        if isinstance(op, ExecutionNotification) and op.phase == "completed"
+    ]
+    (error,) = [
+        op
+        for op in events
+        if isinstance(op, CellNotification)
+        and op.output is not None
+        and op.output.data == [MarimoInterruptionError()]
+    ]
+    (idle,) = [
+        op
+        for op in events
+        if isinstance(op, CellNotification) and op.status == "idle"
+    ]
+    assert error.execution_id == idle.execution_id == completed.execution_id
+    assert events.index(error) < events.index(idle) < events.index(completed)
+    assert get_context().cell_id is None
 
 
 async def test_run_all_sends_one_interrupted_notification_after_idle(

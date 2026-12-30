@@ -156,10 +156,7 @@ from marimo._runtime.redirect_streams import redirect_streams
 from marimo._runtime.reload.manager import AutoreloadManager
 from marimo._runtime.request_router import RequestRouter
 from marimo._runtime.runner import cell_runner, hook_context
-from marimo._runtime.runner.hooks import (
-    NotebookCellHooks,
-    Priority,
-)
+from marimo._runtime.runner.hooks import NotebookCellHooks
 from marimo._runtime.scratch import SCRATCH_CELL_ID
 from marimo._runtime.state import CACHE_LOADER_STATE_CONTEXT, State
 from marimo._runtime.win32_interrupt_handler import (
@@ -961,24 +958,24 @@ class Kernel:
         """
         ctx = get_context()
         assert isinstance(ctx, KernelRuntimeContext)
-        ctx.execution_context = (
-            exec_ctx := ExecutionContext(cell_id, setting_element_value)
-        )
-        with (
-            get_context().provide_ui_ids(str(cell_id)),
-            redirect_streams(
-                cell_id,
-                stream=self.stream,
-                stdout=self.stdout,
-                stderr=self.stderr,
-                stdin=self.stdin,
-            ),
-            self.autoreload_manager.cell_scope(),
-        ):
-            try:
+        exec_ctx = ExecutionContext(cell_id, setting_element_value)
+        previous = ctx.execution_context
+        try:
+            ctx.execution_context = exec_ctx
+            with (
+                ctx.provide_ui_ids(str(cell_id)),
+                redirect_streams(
+                    cell_id,
+                    stream=self.stream,
+                    stdout=self.stdout,
+                    stderr=self.stderr,
+                    stdin=self.stdin,
+                ),
+                self.autoreload_manager.cell_scope(),
+            ):
                 yield exec_ctx
-            finally:
-                ctx.execution_context = None
+        finally:
+            ctx.execution_context = previous
 
     def _register_cell(
         self,
@@ -2039,7 +2036,7 @@ class Kernel:
         # Copy hooks and add run-specific hooks
         run_hooks = self._hooks.copy()
         run_hooks.add_preparation(invalidate_state)
-        run_hooks.add_post_execution(finish_cell_execution, Priority.LATE)
+        run_hooks.add_finalization(finish_cell_execution)
         run_hooks.add_on_finish(self.packages_callbacks.missing_packages_hook)
         run_hooks.add_on_finish(self._propagate_kernel_errors)
 
