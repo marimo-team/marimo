@@ -49,6 +49,25 @@ class QueryParams(State[SerializedQueryParams]):
         self._params = params
         self._stream = stream
 
+    def _replace_all(self, params: SerializedQueryParams) -> bool:
+        """Apply browser history without pushing a new history entry."""
+        filtered: SerializedQueryParams = {}
+        for key, value in params.items():
+            if key in self.IGNORED_KEYS:
+                continue
+            if isinstance(value, str):
+                filtered[key] = value
+            elif value:
+                filtered[key] = value[0] if len(value) == 1 else list(value)
+
+        if filtered == self._params:
+            return False
+
+        self._params.clear()
+        self._params.update(filtered)
+        self._value = self._params
+        return True
+
     T = TypeVar("T", str, list[str])
 
     @overload

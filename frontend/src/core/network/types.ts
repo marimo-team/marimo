@@ -115,6 +115,7 @@ export type Snippet = schemas["Snippet"];
 export type SnippetSection = schemas["SnippetSection"];
 export type Snippets = schemas["Snippets"];
 export type SuccessResponse = schemas["SuccessResponse"];
+export type UpdateQueryParamsRequest = schemas["UpdateQueryParamsRequest"];
 export type UpdateUIElementValuesRequest =
   schemas["UpdateUIElementValuesRequest"];
 export type UsageResponse =
@@ -143,6 +144,7 @@ export type StorageDownloadRequest = schemas["StorageDownloadRequest"];
  * Requests sent to the BE during run/edit mode.
  */
 export interface RunRequests {
+  sendUpdateQueryParams: (request: UpdateQueryParamsRequest) => Promise<null>;
   sendComponentValues: (request: UpdateUIElementValuesRequest) => Promise<null>;
   sendModelValue: (request: ModelRequest) => Promise<null>;
   sendFunctionRequest: (request: InvokeFunctionRequest) => Promise<null>;

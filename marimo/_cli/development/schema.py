@@ -436,6 +436,7 @@ def generate_server_api_schema() -> dict[str, Any]:
         models.SaveUserConfigurationRequest,
         models.SuccessResponse,
         models.FocusCellRequest,
+        session_requests.UpdateQueryParamsRequest,
         session_requests.UpdateUIElementValuesRequest,
         models.UpdateUIElementRequest,
         models.UpdateUserConfigRequest,

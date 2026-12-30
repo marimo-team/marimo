@@ -2,7 +2,13 @@
 
 import { invalidatePackageData } from "@/core/packages/package-data";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { toast } from "@/components/ui/use-toast";
 import { notebookAtom, useReducerActions } from "@/core/cells/cells";
 import { useStagedAICellsActions } from "@/core/ai/staged-cells";
@@ -46,7 +52,10 @@ import { UI_ELEMENT_REGISTRY } from "../dom/uiregistry";
 import { kernelStartupErrorAtom, useBannersActions } from "../errors/state";
 import { FUNCTIONS_REGISTRY } from "../functions/FunctionRegistry";
 import { handleKernelReady, handleRemoveUIElements } from "../kernel/handlers";
-import { queryParamHandlers } from "../kernel/queryParamHandlers";
+import {
+  parseQueryParams,
+  queryParamHandlers,
+} from "../kernel/queryParamHandlers";
 import {
   type SessionId,
   type StableSessionId,
@@ -57,6 +66,7 @@ import { getCellLogsForMessage } from "../cells/logs";
 import { useLayoutActions } from "../layout/state";
 import { kioskModeAtom } from "../mode";
 import { connectionAtom, startupProgressAtom } from "../network/connection";
+import { requestClientAtom } from "../network/requests";
 import { savedLayoutAtom } from "../saving/state";
 import type { RequestId } from "../network/DeferredRequestRegistry";
 import { useRuntimeManager } from "../runtime/config";
@@ -105,11 +115,24 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
   const setStableSessionId = useSetAtom(stableSessionIdAtom);
   const setCapabilities = useSetAtom(capabilitiesAtom);
   const runtimeManager = useRuntimeManager();
+  const lastSyncedSearchRef = useRef<string | null>(null);
+  const getSearch = useCallback(
+    () => runtimeManager.getSessionSearchParams().toString(),
+    [runtimeManager],
+  );
   const transportType = useAtomValue(connectionTransportTypeAtom);
   const setCacheInfo = useSetAtom(cacheInfoAtom);
   const setKernelStartupError = useSetAtom(kernelStartupErrorAtom);
   const { setNamespaces: setStorageNamespaces, removeNamespacesForVariables } =
     useStorageActions();
+
+  const applyKernelQueryParams = (write: () => void) => {
+    const wasSynced = lastSyncedSearchRef.current === getSearch();
+    write();
+    if (wasSynced) {
+      lastSyncedSearchRef.current = getSearch();
+    }
+  };
 
   const handleNotification = (msg: NotificationPayload) => {
     switch (msg.data.op) {
@@ -240,20 +263,26 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
           status: msg.data.status,
         });
         return;
-      case "query-params-append":
-        queryParamHandlers.append(msg.data);
+      case "query-params-append": {
+        const { data } = msg;
+        applyKernelQueryParams(() => queryParamHandlers.append(data));
         return;
+      }
 
-      case "query-params-set":
-        queryParamHandlers.set(msg.data);
+      case "query-params-set": {
+        const { data } = msg;
+        applyKernelQueryParams(() => queryParamHandlers.set(data));
         return;
+      }
 
-      case "query-params-delete":
-        queryParamHandlers.delete(msg.data);
+      case "query-params-delete": {
+        const { data } = msg;
+        applyKernelQueryParams(() => queryParamHandlers.delete(data));
         return;
+      }
 
       case "query-params-clear":
-        queryParamHandlers.clear();
+        applyKernelQueryParams(() => queryParamHandlers.clear());
         return;
 
       case "datasets":
@@ -442,6 +471,67 @@ export function useNotebookSession(opts: { sessionId: SessionId }) {
       }
     };
   }, [documentModel, store, reconcileDocument, reconcileStagedCells]);
+
+  useEffect(() => {
+    if (connection.state !== ConnectionState.OPEN || isStaticNotebook()) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let sending = false;
+    let pending = false;
+
+    async function onPopState() {
+      const search = getSearch();
+      if (search === lastSyncedSearchRef.current) {
+        pending = false;
+        return;
+      }
+      const client = store.get(requestClientAtom);
+      if (!client) {
+        return;
+      }
+      if (sending) {
+        pending = true;
+        return;
+      }
+
+      sending = true;
+      lastSyncedSearchRef.current = search;
+      try {
+        await client.sendUpdateQueryParams({
+          queryParams: parseQueryParams(search),
+        });
+      } catch (error) {
+        if (
+          !controller.signal.aborted &&
+          lastSyncedSearchRef.current === search
+        ) {
+          // The kernel may have received the request even if its response was lost.
+          lastSyncedSearchRef.current = null;
+        }
+        Logger.error("Failed to update query parameters", error);
+      } finally {
+        sending = false;
+        if (pending && !controller.signal.aborted) {
+          // Read the latest URL once, skipping intermediate history entries.
+          pending = false;
+          void onPopState();
+        }
+      }
+    }
+
+    if (lastSyncedSearchRef.current === null) {
+      lastSyncedSearchRef.current = getSearch();
+    } else if (lastSyncedSearchRef.current !== getSearch()) {
+      void onPopState();
+    }
+
+    window.addEventListener("popstate", onPopState, {
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [connection.state, getSearch, store]);
 
   // Subscribe before passive connection setup: static/WASM transports can emit synchronously.
   useLayoutEffect(() => {

@@ -5,7 +5,12 @@ from typing import Any
 
 import msgspec
 
+from marimo._runtime.commands import SerializedQueryParams
 from marimo._types.ids import CellId_t, UIElementId
+
+
+class UpdateQueryParamsRequest(msgspec.Struct, rename="camel"):
+    query_params: SerializedQueryParams
 
 
 class UpdateUIElementValuesRequest(msgspec.Struct, rename="camel"):

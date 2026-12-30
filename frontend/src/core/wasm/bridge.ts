@@ -18,6 +18,7 @@ import { notebookIsRunningAtom } from "../executions";
 import { activeNotebookReplicaAtom } from "../session/active-notebook";
 import { flushDocument } from "../cells/document";
 import { createWasmNotebookBackend } from "../transports/wasm";
+import { parseQueryParams } from "../kernel/queryParamHandlers";
 import type { ClientCommand } from "../kernel/messages";
 import { getInitialAppMode } from "../mode";
 import { withDevAssetUrl } from "../network/export-asset-url";
@@ -193,15 +194,8 @@ export class PyodideBridge implements RunRequests, EditRequests {
     const filename = store.get(filenameAtom) ?? PyodideRouter.getFilename();
     const userConfig = store.get(userConfigAtom);
 
-    const queryParameters: Record<string, string | string[]> = {};
-    const searchParams = new URLSearchParams(window.location.search);
-    for (const key of searchParams.keys()) {
-      const value = searchParams.getAll(key);
-      queryParameters[key] = value.length === 1 ? value[0] : value;
-    }
-
     await this.rpc.proxy.request.startSession({
-      queryParameters: queryParameters,
+      queryParameters: parseQueryParams(window.location.search),
       code: code || fallbackCode || "",
       filename,
       userConfig: {
@@ -516,6 +510,16 @@ export class PyodideBridge implements RunRequests, EditRequests {
       payload: request,
     });
     return response as FileSearchResponse;
+  };
+
+  public sendUpdateQueryParams: RunRequests["sendUpdateQueryParams"] = async (
+    request,
+  ) => {
+    await this.putControlRequest({
+      type: "update-query-params",
+      queryParams: request.queryParams,
+    });
+    return null;
   };
 
   public sendComponentValues: RunRequests["sendComponentValues"] = async (

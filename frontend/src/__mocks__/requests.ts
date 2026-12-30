@@ -13,6 +13,7 @@ export const MockRequestClient = {
   create(overrides?: Partial<RequestClient>): RequestClient {
     return {
       // Edit requests
+      sendUpdateQueryParams: vi.fn().mockResolvedValue(null),
       sendComponentValues: vi.fn().mockResolvedValue({}),
       sendModelValue: vi.fn().mockResolvedValue({}),
       sendRename: vi.fn().mockResolvedValue({}),

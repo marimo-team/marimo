@@ -36,6 +36,10 @@ def test_required_capability_classifies_commands() -> None:
         is Capability.EDIT
     )
     assert (
+        required_capability(commands.UpdateQueryParamsCommand)
+        is Capability.INTERACT
+    )
+    assert (
         required_capability(commands.UpdateUIElementCommand)
         is Capability.INTERACT
     )
@@ -99,11 +103,13 @@ def test_viewer_can_only_read() -> None:
     assert consumer_can(VIEWER, commands.PreviewDatasetColumnCommand) is True
     # Viewers cannot invoke functions (could run user code / touch the fs).
     assert consumer_can(VIEWER, commands.InvokeFunctionCommand) is False
+    assert consumer_can(VIEWER, commands.UpdateQueryParamsCommand) is False
     assert consumer_can(VIEWER, commands.UpdateUIElementCommand) is False
     assert consumer_can(VIEWER, commands.ExecuteCellsCommand) is False
 
 
 def test_interactor_can_interact_not_edit() -> None:
+    assert consumer_can(INTERACTOR, commands.UpdateQueryParamsCommand) is True
     assert consumer_can(INTERACTOR, commands.UpdateUIElementCommand) is True
     assert consumer_can(INTERACTOR, commands.InvokeFunctionCommand) is True
     assert consumer_can(INTERACTOR, commands.ExecuteCellsCommand) is False
@@ -111,6 +117,7 @@ def test_interactor_can_interact_not_edit() -> None:
 
 def test_editor_can_do_everything() -> None:
     assert consumer_can(EDITOR, commands.ExecuteCellsCommand) is True
+    assert consumer_can(EDITOR, commands.UpdateQueryParamsCommand) is True
     assert consumer_can(EDITOR, commands.UpdateUIElementCommand) is True
     assert consumer_can(EDITOR, commands.InvokeFunctionCommand) is True
 

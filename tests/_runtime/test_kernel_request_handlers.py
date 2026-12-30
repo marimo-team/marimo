@@ -7,21 +7,26 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from marimo._runtime.commands import (
+    DeleteCellCommand,
     ExecuteCellCommand,
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
+    HTTPRequest,
     InstallPackagesCommand,
     ModelCommand,
     ModelUpdateMessage,
     UpdateAgentAttachmentsCommand,
+    UpdateQueryParamsCommand,
+    UpdateUIElementCommand,
 )
 from marimo._runtime.kernel_request_handlers import KernelRequestHandlers
 from marimo._types.ids import CellId_t, WidgetModelId
 from tests._messaging.mocks import MockStream
+from tests._runtime.test_requests import MockHTTPConnection
 
 if TYPE_CHECKING:
     from marimo._runtime.runtime import Kernel
-    from tests.conftest import MockedKernel
+    from tests.conftest import ExecReqProvider, MockedKernel
 
 
 async def test_agent_callback_marks_state_reader_stale_in_lazy_mode(
@@ -308,3 +313,139 @@ async def test_noninteractive_cell_input_is_scoped_to_the_command(
         )
     )
     assert kernel.globals["observed"] == ["EOF", "interactive"]
+
+
+async def test_navigation_updates_tabs_through_helpers(
+    mocked_kernel: MockedKernel, exec_req: ExecReqProvider
+) -> None:
+    kernel = mocked_kernel.k
+    await kernel.run(
+        [
+            exec_req.get("""
+                import marimo as mo
+                query_params = mo.query_params()
+
+                def get_tab():
+                    return query_params.get("tab", "First")
+
+                def set_tab(value):
+                    query_params.set("tab", value)
+            """),
+            exec_req.get("""
+                tabs = mo.ui.tabs(
+                    {"First": "a", "Second": "b"},
+                    value=get_tab(),
+                    on_change=set_tab,
+                )
+            """),
+            exec_req.get(
+                "selected = tabs.value\nrequest = mo.app_meta().request"
+            ),
+        ]
+    )
+    assert kernel.globals["selected"] == "First"
+    request = HTTPRequest.from_request(MockHTTPConnection())
+    for tab in ("Second", "First", "Second"):
+        mocked_kernel.stream.messages.clear()
+        await kernel.router.dispatch(
+            UpdateQueryParamsCommand(
+                query_params={"tab": tab} if tab == "Second" else {},
+                request=request,
+            )
+        )
+        assert (
+            kernel.globals["tabs"].value == kernel.globals["selected"] == tab
+        )
+        assert kernel.globals["request"] == request
+        ops = [
+            message["op"] for message in mocked_kernel.stream.raw_operations
+        ]
+        assert ops.count("completed-run") == 1
+        assert not any(op.startswith("query-params-") for op in ops)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'qp = mo.query_params()\nvalue = qp["tab"]',
+        '_qp = mo.query_params()\nvalue = _qp["tab"]',
+        'value = mo.query_params().to_dict().get("tab")',
+    ],
+)
+async def test_navigation_tracks_cell_reads(
+    k: Kernel, exec_req: ExecReqProvider, code: str
+) -> None:
+    reader = exec_req.get(code + "\nmarker = object()")
+    await k.run([exec_req.get("import marimo as mo"), reader])
+    update = UpdateQueryParamsCommand(query_params={"tab": "next"})
+    await k.update_query_params(update)
+    assert k.globals["value"] == "next"
+    marker = k.globals["marker"]
+    await k.update_query_params(update)
+    assert k.globals["marker"] is marker
+
+    await k.run([exec_req.get_with_id(reader.cell_id, "marker = object()")])
+    marker = k.globals["marker"]
+    await k.update_query_params(UpdateQueryParamsCommand(query_params={}))
+    assert k.globals["marker"] is marker
+
+
+async def test_navigation_preserves_other_readers_on_delete(
+    k: Kernel, exec_req: ExecReqProvider
+) -> None:
+    deleted = exec_req.get("mo.query_params()")
+    await k.run(
+        [
+            exec_req.get("import marimo as mo"),
+            exec_req.get("qp = mo.query_params()"),
+            exec_req.get('value = qp["tab"]'),
+            exec_req.get('other = mo.query_params()["tab"]'),
+            deleted,
+        ]
+    )
+    await k.delete_cell(DeleteCellCommand(cell_id=deleted.cell_id))
+    assert deleted.cell_id not in k._query_params_cells
+    await k.update_query_params(
+        UpdateQueryParamsCommand(query_params={"tab": "next"})
+    )
+    assert k.globals["value"] == k.globals["other"] == "next"
+
+
+async def test_navigation_ignores_reads_in_callbacks(
+    k: Kernel, exec_req: ExecReqProvider
+) -> None:
+    await k.run(
+        [
+            exec_req.get("""
+        import marimo as mo
+        slider = mo.ui.slider(
+            0, 10, on_change=lambda value: mo.query_params().set("n", str(value))
+        )
+    """)
+        ]
+    )
+    slider = k.globals["slider"]
+    await k.router.dispatch(
+        UpdateUIElementCommand.from_ids_and_values([(slider._id, 5)])
+    )
+    assert k.query_params["n"] == "5"
+    await k.update_query_params(UpdateQueryParamsCommand(query_params={}))
+    assert k.globals["slider"] is slider
+
+
+async def test_navigation_in_lazy_mode(
+    lazy_kernel: Kernel, exec_req: ExecReqProvider
+) -> None:
+    reader = exec_req.get(
+        'import marimo as mo\nvalue = mo.query_params()["tab"]'
+    )
+    child = exec_req.get("displayed = value")
+    await lazy_kernel.run([reader, child])
+    await lazy_kernel.router.dispatch(
+        UpdateQueryParamsCommand(query_params={"tab": "next"})
+    )
+    assert lazy_kernel.query_params["tab"] == "next"
+    assert lazy_kernel.graph.cells[reader.cell_id].stale
+    assert lazy_kernel.graph.cells[child.cell_id].stale
+    assert lazy_kernel.globals["value"] is None
+    assert lazy_kernel.globals["displayed"] is None

@@ -5,6 +5,7 @@ import { Deferred } from "@/utils/Deferred";
 import { Logger } from "@/utils/Logger";
 import { KnownQueryParams } from "../constants";
 import { isIslands } from "../islands/utils";
+import { removeInternalQueryParams } from "../kernel/queryParamHandlers";
 import { getSessionId, type SessionId } from "../kernel/session";
 import { isStaticNotebook } from "../static/static-state";
 import { isWasm } from "../wasm/utils";
@@ -119,9 +120,7 @@ export class RuntimeManager {
     return asWsUrl(this.appendCrossOriginAuth(url).toString());
   }
 
-  /** Keep notebook page parameters separate from connection options. */
-  private getSessionURL(path: string, sessionId: SessionId): URL {
-    const url = this.formatHttpURL({ path });
+  public getSessionSearchParams(): URLSearchParams {
     const notebookParams = new URLSearchParams(this.httpURL.search);
     const pageParams = new URLSearchParams(window.location.search);
     for (const key of pageParams.keys()) {
@@ -130,11 +129,17 @@ export class RuntimeManager {
     for (const [key, value] of pageParams) {
       notebookParams.append(key, value);
     }
-    // These parameters are internal and are not exposed by mo.query_params().
-    notebookParams.delete(KnownQueryParams.accessToken);
-    notebookParams.delete("refresh_token");
-    notebookParams.delete(KnownQueryParams.sessionId);
-    url.searchParams.set("query_params", notebookParams.toString());
+    removeInternalQueryParams(notebookParams);
+    return notebookParams;
+  }
+
+  /** Keep notebook page parameters separate from connection options. */
+  private getSessionURL(path: string, sessionId: SessionId): URL {
+    const url = this.formatHttpURL({ path });
+    url.searchParams.set(
+      "query_params",
+      this.getSessionSearchParams().toString(),
+    );
     url.searchParams.set(KnownQueryParams.sessionId, sessionId);
     return url;
   }

@@ -19,6 +19,7 @@ from marimo._messaging.notification import ConsumerCapabilities
 from marimo._runtime.commands import (
     ExecuteCellsCommand,
     ExecuteScratchpadCommand,
+    UpdateQueryParamsCommand,
 )
 from marimo._server import scratchpad as scratchpad_mod
 from marimo._server.api.utils import enforce_consumer_capability
@@ -101,6 +102,43 @@ def _count_execute_interrupts(
 
 
 class TestExecutionRoutes_EditMode:
+    @staticmethod
+    @with_session(SESSION_ID)
+    def test_update_query_params(client: TestClient) -> None:
+        session = get_session_manager(client).get_session(SESSION_ID)
+        assert session is not None
+        params = {"tag": ["one", "two"], "tab": ""}
+        with patch.object(session, "put_control_request") as put:
+            response = client.post(
+                "/api/kernel/update_query_params",
+                headers=HEADERS,
+                json={"queryParams": params},
+            )
+        assert response.status_code == 200, response.text
+        command = put.call_args.args[0]
+        assert isinstance(command, UpdateQueryParamsCommand)
+        assert command.query_params == params
+        assert command.request is not None
+        assert command.request.url["path"] == "/api/kernel/update_query_params"
+        assert put.call_args.kwargs["from_consumer_id"] == SESSION_ID
+
+    @staticmethod
+    @with_session(SESSION_ID)
+    def test_viewer_cannot_update_query_params(client: TestClient) -> None:
+        session = get_session_manager(client).get_session(SESSION_ID)
+        assert session is not None
+        with patch.object(
+            session.room,
+            "get_capabilities",
+            return_value=ConsumerCapabilities.VIEWER,
+        ):
+            response = client.post(
+                "/api/kernel/update_query_params",
+                headers=HEADERS,
+                json={"queryParams": {}},
+            )
+        assert response.status_code == 403
+
     @staticmethod
     @with_session(SESSION_ID)
     def test_set_ui_element_value(client: TestClient) -> None:
@@ -589,6 +627,17 @@ class TestExecutionRoutes_EditMode:
 
 
 class TestExecutionRoutes_RunMode:
+    @staticmethod
+    @with_read_session(SESSION_ID)
+    def test_update_query_params(client: TestClient) -> None:
+        response = client.post(
+            "/api/kernel/update_query_params",
+            headers=HEADERS,
+            json={"queryParams": {"tab": "second"}},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["success"]
+
     @staticmethod
     @with_read_session(SESSION_ID)
     def test_set_ui_element_value(client: TestClient) -> None:

@@ -56,11 +56,17 @@ async def test_create_session_with_default_config(
 ) -> None:
     session, _ = create_session(
         filename=str(mock_app_file),
-        query_params={},
+        query_params={
+            "tag": ["one", "two"],
+            "access_token": "secret",
+            "refresh_token": "secret",
+            "session_id": "session",
+        },
         user_config=DEFAULT_CONFIG,
     )
 
     assert isinstance(session, PyodideSession)
+    assert session.app_metadata.query_params == {"tag": ["one", "two"]}
     assert session.mode == SessionMode.EDIT
 
 

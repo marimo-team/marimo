@@ -51,6 +51,7 @@ from marimo._messaging.command_output import command_console
 from marimo._messaging.context import (
     EXECUTION_CTX,
     RUN_ID_CTX,
+    execution_id_for,
     run_id_context,
 )
 from marimo._messaging.errors import (
@@ -129,6 +130,7 @@ from marimo._runtime.commands import (
     OutOfBandCommand,
     SetBreakpointsCommand,
     UpdateCellConfigCommand,
+    UpdateQueryParamsCommand,
     UpdateUIElementCommand,
     UpdateUserConfigCommand,
 )
@@ -274,6 +276,9 @@ def refs() -> tuple[str, ...]:
 def query_params() -> QueryParams:
     """Get the query parameters of a marimo app.
 
+    Navigating Back or Forward in the browser updates the query parameters
+    and reruns dependent cells in autorun mode.
+
     Examples:
         Keep the text input in sync with the URL query parameters:
 
@@ -306,7 +311,15 @@ def query_params() -> QueryParams:
             query parameters and any other cells referencing the query parameters
             will automatically re-run.
     """
-    return get_context().query_params
+    ctx = get_context()
+    if (
+        isinstance(ctx, KernelRuntimeContext)
+        and ctx.execution_context is not None
+        # Callbacks also install a cell context, but have no execution ID.
+        and execution_id_for(ctx.execution_context.cell_id) is not None
+    ):
+        ctx._kernel._query_params_cells.add(ctx.execution_context.cell_id)
+    return ctx.query_params
 
 
 @mddoc
@@ -629,6 +642,7 @@ class Kernel:
     ) -> None:
         self.app_metadata = app_metadata
         self.query_params = QueryParams(app_metadata.query_params)
+        self._query_params_cells: set[CellId_t] = set()
         self.cli_args = CLIArgs(app_metadata.cli_args)
         self.argv = (
             [app_metadata.filename or ""] + app_metadata.argv
@@ -1365,6 +1379,7 @@ class Kernel:
 
         Deletion from graph is forwarded to graph object.
         """
+        self._query_params_cells.discard(cell_id)
         del self.cell_metadata[cell_id]
         cell = self.graph.cells[cell_id]
         cell.import_workspace.imported_defs = set()
@@ -2039,6 +2054,9 @@ class Kernel:
         # Copy hooks and add run-specific hooks
         run_hooks = self._hooks.copy()
         run_hooks.add_preparation(invalidate_state)
+        run_hooks.add_pre_execution(
+            lambda cell, _: self._query_params_cells.discard(cell.cell_id)
+        )
         run_hooks.add_post_execution(finish_cell_execution, Priority.LATE)
         run_hooks.add_on_finish(self.packages_callbacks.missing_packages_hook)
         run_hooks.add_on_finish(self._propagate_kernel_errors)
@@ -2625,6 +2643,31 @@ class Kernel:
         self._update_runtime_from_user_config(
             MarimoConfig.from_dict(request.config)
         )
+
+    @kernel_tracer.start_as_current_span("update_query_params")
+    async def update_query_params(
+        self, request: UpdateQueryParamsCommand
+    ) -> None:
+        if not self.query_params._replace_all(request.query_params):
+            return
+
+        bound_names = {
+            name
+            for name, value in self.globals.items()
+            if value is self.query_params
+        }
+        if bound_names:
+            self._update_variables(bound_names)
+
+        # Inline reads and helpers can depend on the URL without a global binding.
+        roots = self._query_params_cells.intersection(self.graph.cells)
+        for name in bound_names:
+            roots.update(self.graph.get_defining_cells(name))
+            roots.update(
+                self.graph.get_referring_cells(name, language="python")
+            )
+        if roots:
+            await self.maybe_autorun_cells(roots)
 
     @kernel_tracer.start_as_current_span("set_ui_element_value")
     async def set_ui_element_value(

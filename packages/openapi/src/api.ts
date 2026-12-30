@@ -2759,6 +2759,47 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/kernel/update_query_params": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header: {
+          "Marimo-Session-Id": string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": components["schemas"]["UpdateQueryParamsRequest"];
+        };
+      };
+      responses: {
+        /** @description Update query parameters */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["SuccessResponse"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/lsp/health": {
     parameters: {
       query?: never;
@@ -4103,6 +4144,7 @@ export interface components {
       | components["schemas"]["ExecuteScratchpadCommand"]
       | components["schemas"]["DeleteCellCommand"]
       | components["schemas"]["UpdateCellConfigCommand"]
+      | components["schemas"]["UpdateQueryParamsCommand"]
       | components["schemas"]["UpdateUIElementCommand"]
       | components["schemas"]["ModelCommand"]
       | components["schemas"]["InvokeFunctionCommand"]
@@ -7430,6 +7472,25 @@ export interface components {
       /** @default null */
       fileKey?: string | null;
       previous: string;
+    };
+    /**
+     * UpdateQueryParamsCommand
+     * @description Replace the notebook query parameters after browser navigation.
+     */
+    UpdateQueryParamsCommand: {
+      queryParams: {
+        [key: string]: string | string[];
+      };
+      /** @default null */
+      request?: components["schemas"]["HTTPRequest"] | null;
+      /** @enum {unknown} */
+      type: "update-query-params";
+    };
+    /** UpdateQueryParamsRequest */
+    UpdateQueryParamsRequest: {
+      queryParams: {
+        [key: string]: string | string[];
+      };
     };
     /**
      * UpdateUIElementCommand

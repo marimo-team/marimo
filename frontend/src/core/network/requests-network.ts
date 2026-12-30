@@ -48,6 +48,14 @@ export function createNetworkRequests(): EditRequests & RunRequests {
   };
 
   return {
+    sendUpdateQueryParams: (request) => {
+      return getClient()
+        .POST("/api/kernel/update_query_params", {
+          body: request,
+          params: getParams(),
+        })
+        .then(handleResponseReturnNull);
+    },
     sendComponentValues: (request) => {
       return getClient()
         .POST("/api/kernel/set_ui_element_value", {

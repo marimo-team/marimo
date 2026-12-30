@@ -60,6 +60,20 @@ describe("createNetworkRequests", () => {
     );
   });
 
+  it("sends the full query parameter snapshot with session headers", async () => {
+    const body = { queryParams: { tag: ["a", "b"], empty: "" } };
+    await expect(
+      createNetworkRequests().sendUpdateQueryParams(body),
+    ).resolves.toBeNull();
+    expect(mockClient.POST).toHaveBeenCalledWith(
+      "/api/kernel/update_query_params",
+      {
+        body,
+        params: { header: { "X-Test-Header": "test" } },
+      },
+    );
+  });
+
   describe("special behavior", () => {
     it("exportAsHTML should set assetUrl in dev/test mode", async () => {
       const originalEnv = process.env.NODE_ENV;

@@ -436,6 +436,13 @@ class RenameNotebookCommand(Command):
     filename: str
 
 
+class UpdateQueryParamsCommand(Command):
+    """Replace the notebook query parameters after browser navigation."""
+
+    query_params: SerializedQueryParams
+    request: HTTPRequest | None = None
+
+
 class UpdateUIElementCommand(Command):
     """Update UI element values.
 
@@ -990,6 +997,7 @@ ClientCommand = (
     | ExecuteScratchpadCommand
     | DeleteCellCommand
     | UpdateCellConfigCommand
+    | UpdateQueryParamsCommand
     | UpdateUIElementCommand
     | ModelCommand
     | InvokeFunctionCommand
