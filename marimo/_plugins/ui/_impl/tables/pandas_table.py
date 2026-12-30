@@ -1,6 +1,7 @@
 # Copyright 2026 Marimo. All rights reserved.
 from __future__ import annotations
 
+import decimal
 import functools
 import io
 import json
@@ -167,6 +168,57 @@ def _stringify_preserving_nulls(
     return stringified
 
 
+_SORT_FALLBACK_ERRORS = (TypeError, ValueError, decimal.InvalidOperation)
+
+
+def _sortable_series(
+    series: pd.Series[Any],
+    *,
+    multi_column: bool,
+) -> pd.Series[Any]:
+    """Return a sortable key Series, falling back to strings when needed."""
+    import pandas as pd
+    from pandas.api.types import is_object_dtype
+
+    if not is_object_dtype(series.dtype):
+        return series
+
+    had_snan = any(
+        isinstance(value, decimal.Decimal) and value.is_snan()
+        for value in series
+    )
+    candidate = (
+        pd.Series(
+            [
+                None
+                if isinstance(value, decimal.Decimal) and value.is_snan()
+                else value
+                for value in series
+            ],
+            index=series.index,
+            dtype=object,
+        )
+        if had_snan
+        else series
+    )
+
+    if multi_column:
+        try:
+            pd.Categorical(candidate, ordered=True)
+            return candidate
+        except _SORT_FALLBACK_ERRORS:
+            return _stringify_preserving_nulls(candidate)
+
+    if had_snan:
+        try:
+            candidate.sort_values(na_position="last")
+            return candidate
+        except _SORT_FALLBACK_ERRORS:
+            pass
+
+    return _stringify_preserving_nulls(candidate)
+
+
 def _extension_column_needs_stringify(
     series: pd.Series[Any],
     notna_mask: pd.Series[bool] | None = None,
@@ -220,40 +272,32 @@ class PandasTableManagerFactory(TableManagerFactory):
                 if not by:
                     return self
 
-                columns = [sort_arg.by for sort_arg in by]
-                descending = [sort_arg.descending for sort_arg in by]
-
-                # Object-dtype columns may contain mixed Python types
-                # (e.g. int + str) that can't be compared directly.
-                # Cast those to string via temp columns before sorting.
-                dtypes = self._original_data.dtypes
-                mixed_cols = [
-                    col for col in columns if dtypes[col] == "object"
-                ]
-
-                if not mixed_cols:
+                try:
                     return super().sort_values(by)
+                except _SORT_FALLBACK_ERRORS:
+                    from pandas.api.types import is_object_dtype
 
-                df = self._original_data.copy()
-                temp_cols: list[str] = []
-                sort_cols: list[str] = []
-                for col in columns:
-                    if col in mixed_cols:
-                        temp = f"__sort_{col}"
-                        series = df[col]
-                        df[temp] = series.where(
-                            series.isna(), series.astype(str)
-                        )
-                        temp_cols.append(temp)
-                        sort_cols.append(temp)
-                    else:
-                        sort_cols.append(col)
+                    columns = [sort_arg.by for sort_arg in by]
+                    has_object_col = any(
+                        col in self._original_data.columns
+                        and isinstance(self._original_data[col], pd.Series)
+                        and is_object_dtype(self._original_data[col].dtype)
+                        for col in columns
+                    )
+                    if not has_object_col:
+                        raise
 
-                df = df.sort_values(
-                    sort_cols,
-                    ascending=[not value for value in descending],
+                ascending = [not sort_arg.descending for sort_arg in by]
+                multi_column = len(columns) > 1
+                df = self._original_data.sort_values(
+                    columns,
+                    ascending=ascending,
                     na_position="last",
-                ).drop(columns=temp_cols)
+                    key=lambda series: _sortable_series(
+                        series,
+                        multi_column=multi_column,
+                    ),
+                )
                 return PandasTableManager(df)
 
             # We override narwhals's to_csv_str to handle pandas

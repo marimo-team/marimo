@@ -1949,6 +1949,293 @@ class TestPandasTableManager(unittest.TestCase):
         )
         assert sorted_manager.get_num_rows() == 7
 
+    def test_sort_values_with_decimals(self) -> None:
+        from decimal import Decimal
+
+        values = [
+            Decimal("1000.00"),
+            Decimal("25.00"),
+            Decimal("9.50"),
+            Decimal("100.00"),
+            Decimal(-5),
+            Decimal("1.0"),
+            Decimal("1.00"),
+        ]
+        df = pd.DataFrame({"amount": values})
+        manager = self.factory.create()(df)
+
+        asc = manager.sort_values([SortArgs(by="amount", descending=False)])
+        assert asc.data["amount"].to_list() == [
+            Decimal(-5),
+            Decimal("1.0"),
+            Decimal("1.00"),
+            Decimal("9.50"),
+            Decimal("25.00"),
+            Decimal("100.00"),
+            Decimal("1000.00"),
+        ]
+
+        desc = manager.sort_values([SortArgs(by="amount", descending=True)])
+        assert desc.data["amount"].to_list() == [
+            Decimal("1000.00"),
+            Decimal("100.00"),
+            Decimal("25.00"),
+            Decimal("9.50"),
+            Decimal("1.0"),
+            Decimal("1.00"),
+            Decimal(-5),
+        ]
+
+        # Original DataFrame must not be mutated
+        assert df["amount"].tolist() == values
+
+    def test_sort_values_with_decimals_and_nulls(self) -> None:
+        from decimal import Decimal
+
+        import numpy as np
+
+        df = pd.DataFrame(
+            {
+                "amount": [
+                    Decimal("1000.00"),
+                    None,
+                    Decimal("25.00"),
+                    Decimal("NaN"),
+                    Decimal("-Infinity"),
+                    np.nan,
+                    Decimal("Infinity"),
+                    pd.NA,
+                    Decimal(-5),
+                ]
+            }
+        )
+        manager = self.factory.create()(df)
+
+        asc = manager.sort_values([SortArgs(by="amount", descending=False)])
+        asc_values = asc.data["amount"].to_list()
+        assert asc_values[:5] == [
+            Decimal("-Infinity"),
+            Decimal(-5),
+            Decimal("25.00"),
+            Decimal("1000.00"),
+            Decimal("Infinity"),
+        ]
+        assert all(pd.isna(v) for v in asc_values[5:])
+
+        desc = manager.sort_values([SortArgs(by="amount", descending=True)])
+        desc_values = desc.data["amount"].to_list()
+        assert desc_values[:5] == [
+            Decimal("Infinity"),
+            Decimal("1000.00"),
+            Decimal("25.00"),
+            Decimal(-5),
+            Decimal("-Infinity"),
+        ]
+        assert all(pd.isna(v) for v in desc_values[5:])
+
+        # Signaling NaN should also sort numerically with sNaN placed last
+        df_snan = pd.DataFrame(
+            {
+                "amount": [
+                    Decimal(1000),
+                    Decimal("sNaN"),
+                    Decimal(25),
+                    Decimal(-5),
+                ]
+            }
+        )
+        snan_manager = self.factory.create()(df_snan)
+        snan_asc = (
+            snan_manager.sort_values([SortArgs(by="amount", descending=False)])
+            .data["amount"]
+            .to_list()
+        )
+        assert snan_asc[:3] == [Decimal(-5), Decimal(25), Decimal(1000)]
+        assert isinstance(snan_asc[3], Decimal)
+        assert snan_asc[3].is_snan()
+
+        snan_desc = (
+            snan_manager.sort_values([SortArgs(by="amount", descending=True)])
+            .data["amount"]
+            .to_list()
+        )
+        assert snan_desc[:3] == [Decimal(1000), Decimal(25), Decimal(-5)]
+        assert isinstance(snan_desc[3], Decimal)
+        assert snan_desc[3].is_snan()
+
+    def test_sort_values_with_decimals_and_mixed_multi_column(self) -> None:
+        from decimal import Decimal
+
+        df = pd.DataFrame(
+            {
+                "amount": [
+                    Decimal("1000.00"),
+                    Decimal("25.00"),
+                    Decimal("25.00"),
+                    Decimal("1000.00"),
+                ],
+                "mixed": [10, "b", 2, None],
+                "meta": [{"k": 2}, {"k": 1}, {"k": 3}, None],
+                "__sort_amount": [4, 3, 2, 1],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        # Decimal + hashable mixed column in both orders
+        by_amount_mixed = manager.sort_values(
+            [
+                SortArgs(by="amount", descending=False),
+                SortArgs(by="mixed", descending=False),
+            ]
+        )
+        assert by_amount_mixed.data["amount"].to_list() == [
+            Decimal("25.00"),
+            Decimal("25.00"),
+            Decimal("1000.00"),
+            Decimal("1000.00"),
+        ]
+
+        by_mixed_amount = manager.sort_values(
+            [
+                SortArgs(by="mixed", descending=False),
+                SortArgs(by="amount", descending=False),
+            ]
+        )
+        assert by_mixed_amount.data["mixed"].to_list()[-1] is None
+
+        # Decimal + unhashable dict column: Decimal must still sort numerically
+        by_amount_meta = manager.sort_values(
+            [
+                SortArgs(by="amount", descending=False),
+                SortArgs(by="meta", descending=False),
+            ]
+        )
+        assert by_amount_meta.data["amount"].to_list() == [
+            Decimal("25.00"),
+            Decimal("25.00"),
+            Decimal("1000.00"),
+            Decimal("1000.00"),
+        ]
+        assert by_amount_meta.data["meta"].to_list() == [
+            {"k": 1},
+            {"k": 3},
+            {"k": 2},
+            None,
+        ]
+        assert "__sort_amount" in by_amount_meta.get_column_names()
+
+        by_meta_amount = manager.sort_values(
+            [
+                SortArgs(by="meta", descending=False),
+                SortArgs(by="amount", descending=False),
+            ]
+        )
+        assert by_meta_amount.data["meta"].to_list() == [
+            {"k": 1},
+            {"k": 2},
+            {"k": 3},
+            None,
+        ]
+
+        # Ties in an unorderable column still break numerically on Decimal
+        df_ties = pd.DataFrame(
+            {
+                "meta": [{"k": 1}, {"k": 1}, {"k": 2}, {"k": 2}],
+                "amount": [
+                    Decimal("1000.00"),
+                    Decimal("25.00"),
+                    Decimal("100.00"),
+                    Decimal("9.50"),
+                ],
+            }
+        )
+        ties_sorted = self.factory.create()(df_ties).sort_values(
+            [
+                SortArgs(by="meta", descending=False),
+                SortArgs(by="amount", descending=False),
+            ]
+        )
+        assert ties_sorted.data["amount"].to_list() == [
+            Decimal("25.00"),
+            Decimal("1000.00"),
+            Decimal("9.50"),
+            Decimal("100.00"),
+        ]
+
+    def test_sort_values_with_object_columns(self) -> None:
+        from decimal import Decimal
+
+        class Unorderable:
+            def __init__(self, label: str) -> None:
+                self.label = label
+
+            def __str__(self) -> str:
+                return self.label
+
+        df = pd.DataFrame(
+            {
+                "dates": [
+                    datetime.date(2025, 1, 2),
+                    None,
+                    datetime.date(2024, 12, 31),
+                    datetime.date(2025, 1, 1),
+                ],
+                "dicts": [{"a": 2}, {"a": 1}, None, {"a": 3}],
+                "lists": [[2, "b"], [1, "a"], None, ["x", 3]],
+                "custom": [
+                    Unorderable("b"),
+                    Unorderable("a"),
+                    None,
+                    Unorderable("c"),
+                ],
+            }
+        )
+        manager = self.factory.create()(df)
+
+        sorted_dates = (
+            manager.sort_values([SortArgs(by="dates", descending=False)])
+            .data["dates"]
+            .to_list()
+        )
+        assert sorted_dates == [
+            datetime.date(2024, 12, 31),
+            datetime.date(2025, 1, 1),
+            datetime.date(2025, 1, 2),
+            None,
+        ]
+
+        for col in ("dicts", "lists", "custom"):
+            for descending in (False, True):
+                sorted_col = (
+                    manager.sort_values(
+                        [SortArgs(by=col, descending=descending)]
+                    )
+                    .data[col]
+                    .to_list()
+                )
+                assert len(sorted_col) == 4
+                assert sorted_col[-1] is None
+
+        # Top-level sNaN mixed with containers holding sNaN falls back cleanly
+        df_nested_snan = pd.DataFrame(
+            {
+                "x": [
+                    (Decimal("sNaN"), 1),
+                    (Decimal("1"), 2),
+                    Decimal("sNaN"),
+                ]
+            }
+        )
+        nested_sorted = (
+            self.factory.create()(df_nested_snan)
+            .sort_values([SortArgs(by="x", descending=False)])
+            .data["x"]
+            .to_list()
+        )
+        assert len(nested_sorted) == 3
+        assert isinstance(nested_sorted[-1], Decimal)
+        assert nested_sorted[-1].is_snan()
+
     def test_dataframe_with_multiindex(self) -> None:
         df = pd.DataFrame(
             {"A": [1, 2, 3, 4], "B": [5, 6, 7, 8]},
