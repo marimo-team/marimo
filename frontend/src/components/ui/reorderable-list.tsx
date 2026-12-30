@@ -291,7 +291,8 @@ export const ReorderableList = <T extends object>({
   const listBox = (
     <ListBox
       aria-label={ariaLabel}
-      selectionMode="none"
+      selectionMode="single"
+      selectedKeys={[]}
       dragAndDropHooks={dragAndDropHooks}
       className={className}
       onAction={handleAction}
