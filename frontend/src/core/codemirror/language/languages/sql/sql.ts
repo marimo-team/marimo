@@ -443,7 +443,11 @@ class CustomSqlParser extends NodeSqlParser {
             this.resolvePendingValidation([]);
             return;
           }
-          this.resolvePendingValidation(result.parse_result?.errors ?? []);
+          // marimo reports zero-based UTF-16 columns. codemirror-sql expects one-based columns.
+          const errors = result.parse_result?.errors ?? [];
+          this.resolvePendingValidation(
+            errors.map((error) => ({ ...error, column: error.column + 1 })),
+          );
         } catch (error) {
           Logger.error("Failed to validate SQL", { error });
           this.resolvePendingValidation([]);

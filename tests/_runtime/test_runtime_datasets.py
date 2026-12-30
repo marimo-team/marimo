@@ -804,12 +804,7 @@ class TestSQLValidate:
     async def test_validation_does_not_block_default_engine_cells(
         self, mocked_kernel: MockedKernel, query: str, only_parse: bool
     ) -> None:
-        """The editor validates SQL while typing, and the next run must work.
-
-        Validation queries the default DuckDB connection, which cells on the
-        default engine share. DuckDB 2 rejects queries on a connection while
-        an earlier result from it is unfinished.
-        """
+        """SQL validation leaves the default engine available to run cells."""
         k = mocked_kernel.k
         await k.run(
             [
@@ -951,7 +946,7 @@ class TestSQLValidate:
         validate_sql_request = ValidateSQLCommand(
             request_id=RequestId("6"),
             dialect="duckdb",
-            query="SELECT 1, 2",
+            query="CREATE TABLE t (id INT); UPDATE missing_table SET id = 1;",
             only_parse=True,
         )
         await k.handle_message(validate_sql_request)
