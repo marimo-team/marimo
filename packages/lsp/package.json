@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "build:ts": "tsup index.ts --format cjs --minify",
+    "build:ts": "esbuild index.ts --bundle --platform=node --target=node16 --minify --outfile=dist/index.cjs",
     "build:deps": "node move.js",
     "typecheck": "tsgo",
     "build": "pnpm run build:ts && pnpm run build:deps",
@@ -17,8 +17,8 @@
     "@types/minimist": "^1.2.5",
     "@types/node": "^24.19.2",
     "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
     "minimist": "^1.2.8",
-    "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^5.0.3",
     "vscode-ws-jsonrpc": "^3.5.0",
