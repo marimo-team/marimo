@@ -172,6 +172,7 @@ overrides:
   '@scalar/json-magic@0.15.7 || 0.16.0>undici': 7.30.5
   '@tailwindcss/typography@0.5.20>postcss-selector-parser': 6.1.6
   vega-lite@3.4.0>vega-util: 1.17.4
+  vega-lite@3.4.0>vega-expression: '-'
   compassql@0.21.2>typescript-json-schema: '-'
   datalib@1.7.3>request: '-'
   datalib@1.7.3>sync-request: '-'
@@ -8949,9 +8950,6 @@ packages:
 
   vega-event-selector@4.0.0:
     resolution: {integrity: sha512-CcWF4m4KL/al1Oa5qSzZ5R776q8lRxCj3IafCHs5xipoEHrkgu1BWa7F/IH5HrDNXeIDnqOpSV1pFsAWRak4gQ==}
-
-  vega-expression@2.6.6:
-    resolution: {integrity: sha512-zxPzXO33FawU3WQHRmHJaRreyJlyMaNMn1uuCFSouJttPkBBWB5gCrha2f5+pF3t4NMFWTnSrgCkR6mcaubnng==}
 
   vega-expression@6.2.2:
     resolution: {integrity: sha512-9yTpQBYDnl4yC27iGbUxDUnRAeO+la/lfzA5WSALB0INvA2A2NVxIorBakfqIkO7nwKM9bT3rmNRfj8Z3hjb7g==}
@@ -18163,10 +18161,6 @@ snapshots:
 
   vega-event-selector@4.0.0: {}
 
-  vega-expression@2.6.6:
-    dependencies:
-      vega-util: 1.17.4
-
   vega-expression@6.2.2:
     dependencies:
       '@types/estree': 1.0.11
@@ -18240,7 +18234,6 @@ snapshots:
       tslib: 1.10.0
       vega: 6.4.0
       vega-event-selector: 2.0.6
-      vega-expression: 2.6.6
       vega-typings: 0.7.2
       vega-util: 1.17.4
       yargs: 13.3.2
