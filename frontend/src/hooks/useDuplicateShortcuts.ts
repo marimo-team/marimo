@@ -6,6 +6,7 @@ import type {
   HotkeyGroup,
   HotkeyProvider,
 } from "@/core/hotkeys/hotkeys";
+import { normalizeShiftedKey } from "@/core/hotkeys/shortcuts";
 
 export interface DuplicateGroup {
   key: string;
@@ -20,6 +21,13 @@ export interface DuplicateShortcutsResult {
   /** Get all actions that share the same shortcut as the given action */
   getDuplicatesFor: (action: HotkeyAction) => HotkeyAction[];
 }
+
+// Completion navigation takes precedence over these global shortcuts only
+// while the menu is open. Additional bindings are still conflicts.
+const CONTEXTUAL_SHORTCUTS = new Map<string, ReadonlySet<HotkeyAction>>([
+  ["ctrl-k", new Set(["global.commandPalette", "completion.moveUp"])],
+  ["ctrl-j", new Set(["global.togglePanel", "completion.moveDown"])],
+]);
 
 // Match the recorder's modifier order without changing the actual binding.
 const MODIFIER_ORDER = [
@@ -46,7 +54,7 @@ export function normalizeShortcutKey(key: string): string {
       (a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b),
     );
   }
-  return [...modifiers, baseKey].join("-");
+  return normalizeShiftedKey([...modifiers, baseKey].join("-"));
 }
 
 /**
@@ -105,6 +113,10 @@ export function findDuplicateShortcuts(
   const duplicateActionSet = new Set<HotkeyAction>();
 
   for (const [key, actions] of keyMap.entries()) {
+    const contextual = CONTEXTUAL_SHORTCUTS.get(key);
+    if (contextual && actions.every(({ action }) => contextual.has(action))) {
+      continue;
+    }
     if (actions.length > 1) {
       duplicates.push({ key, actions });
       for (const { action } of actions) {

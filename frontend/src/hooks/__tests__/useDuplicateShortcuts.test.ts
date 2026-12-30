@@ -65,6 +65,43 @@ describe("normalizeShortcutKey", () => {
 });
 
 describe("findDuplicateShortcuts", () => {
+  it.each(["linux", "windows", "mac"] as const)(
+    "allows contextual completion shortcuts in the default %s keymap",
+    (platform) => {
+      const keys = HotkeyProvider.create(platform);
+      expect(findDuplicateShortcuts(keys, "Markdown").duplicates).toEqual([]);
+    },
+  );
+
+  it("detects a recorded shifted bracket colliding with the default fold shortcut", () => {
+    const keys = new OverridingHotkeyProvider(
+      { "cell.foldAll": "Ctrl-Shift-{" },
+      { platform: "linux" },
+    );
+    const result = findDuplicateShortcuts(keys, "Markdown");
+    expect(result.getDuplicatesFor("cell.foldAll")).toEqual(["cell.fold"]);
+    expect(result.getDuplicatesFor("cell.fold")).toEqual(["cell.foldAll"]);
+  });
+
+  it("reports overrides colliding with completion navigation", () => {
+    const keys = new OverridingHotkeyProvider(
+      {
+        "cell.run": "Ctrl-k",
+        "completion.moveDown": "Ctrl-k",
+      },
+      { platform: "linux" },
+    );
+    const result = findDuplicateShortcuts(keys, "Markdown");
+    expect(result.getDuplicatesFor("cell.run")).toEqual(
+      expect.arrayContaining([
+        "global.commandPalette",
+        "completion.moveUp",
+        "completion.moveDown",
+      ]),
+    );
+    expect(result.hasDuplicate("completion.moveDown")).toBe(true);
+  });
+
   it("should detect no duplicates when all shortcuts are unique", () => {
     const hotkeys = createHotkeys({
       "cell.run": {

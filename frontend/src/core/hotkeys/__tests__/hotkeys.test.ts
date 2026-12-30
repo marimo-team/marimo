@@ -27,6 +27,23 @@ function createHotkeys(
 }
 
 describe("HotkeyProvider platform separation", () => {
+  it.each([
+    ["linux", "Ctrl-Shift", "Alt-Shift-l", "Alt-Shift-:"],
+    ["windows", "Ctrl-Shift", "Ctrl-Shift-l", "Ctrl-Shift-:"],
+    ["mac", "Cmd-Alt", "Ctrl-Cmd-l", "Ctrl-Cmd-;"],
+  ] as const)(
+    "resolves folding shortcuts on %s",
+    (platform, region, fold, unfold) => {
+      const keys = HotkeyProvider.create(platform);
+      expect(keys.getHotkey("cell.fold").key).toBe(`${region}-[`);
+      expect(keys.getHotkey("cell.unfold").key).toBe(`${region}-]`);
+      expect(keys.getHotkey("cell.foldAll").key).toBe("Ctrl-Alt-[");
+      expect(keys.getHotkey("cell.unfoldAll").key).toBe("Ctrl-Alt-]");
+      expect(keys.getHotkey("global.foldCode").key).toBe(fold);
+      expect(keys.getHotkey("global.unfoldCode").key).toBe(unfold);
+    },
+  );
+
   it("should not apply Windows overrides to Linux platform", () => {
     const hotkeys = createHotkeys({
       "cell.run": {

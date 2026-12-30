@@ -2,7 +2,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { useNotebookActions } from "../../actions/useNotebookActions";
 import CommandPalette from "../command-palette";
 
@@ -16,18 +16,38 @@ vi.mock("../../actions/useConfigActions", () => ({
   useConfigActions: () => [],
 }));
 
-it("builds current actions only while open and keeps the opening shortcut active", async () => {
+beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  const firstAction = vi.fn();
-  const nextAction = vi.fn();
-  vi.mocked(useNotebookActions).mockReturnValue([
-    { label: "First action", handle: firstAction },
-  ]);
+  vi.mocked(useNotebookActions).mockClear().mockReturnValue([]);
   render(
     <Provider store={createStore()}>
       <CommandPalette />
     </Provider>,
   );
+});
+
+it("ignores handled shortcuts when closed and toggles from the search input", async () => {
+  const handled = new KeyboardEvent("keydown", {
+    key: "k",
+    ctrlKey: true,
+    cancelable: true,
+  });
+  handled.preventDefault();
+  fireEvent(document, handled);
+  expect(useNotebookActions).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  const input = await screen.findByPlaceholderText("Type to search...");
+  fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+  await waitFor(() => expect(input).not.toBeInTheDocument());
+});
+
+it("builds current actions only while open", async () => {
+  const firstAction = vi.fn();
+  const nextAction = vi.fn();
+  vi.mocked(useNotebookActions).mockReturnValue([
+    { label: "First action", handle: firstAction },
+  ]);
   expect(useNotebookActions).not.toHaveBeenCalled();
 
   fireEvent.keyDown(document, { key: "k", ctrlKey: true });

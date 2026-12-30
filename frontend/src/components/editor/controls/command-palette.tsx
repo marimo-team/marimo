@@ -35,6 +35,10 @@ const CommandPalette = () => {
   const hotkeys = useAtomValue(hotkeysAtom);
 
   useEventListener(document, "keydown", (e) => {
+    // cmdk also handles Ctrl-K for navigation inside the open palette.
+    if (!open && e.defaultPrevented) {
+      return;
+    }
     if (parseShortcut(hotkeys.getHotkey("global.commandPalette").key)(e)) {
       e.preventDefault();
       setOpen((open) => !open);
