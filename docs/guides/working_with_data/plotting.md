@@ -397,6 +397,8 @@ You can toggle the chart builder with a button at the bottom-left of a dataframe
 </figure>
 </div>
 
+Use the **Data Type** selector under **Color by** to override the inferred type, for example to display numeric IDs as categories.
+
 Charts are powered by [Vega-Lite](https://vega.github.io/vega-lite/). To save a chart, click the `+` button in the `Python code` tab to add the code to a new cell.
 
 !!! note

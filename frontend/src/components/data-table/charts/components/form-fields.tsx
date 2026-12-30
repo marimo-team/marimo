@@ -592,11 +592,11 @@ export const DataTypeSelect = ({
                 field.onChange(value);
                 onValueChange?.(value);
               }}
-              value={field.value ?? defaultValue}
+              value={field.value || defaultValue}
               open={isOpen}
               onOpenChange={setIsOpen}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={label}>
                 <SelectValue placeholder="Select an option" />
               </SelectTrigger>
               <SelectContent>

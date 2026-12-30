@@ -515,6 +515,24 @@ describe("getTooltips", () => {
 });
 
 describe("getColorEncoding", () => {
+  it.each([
+    { selectedDataType: "number", type: "quantitative", bin: { maxbins: 8 } },
+    { selectedDataType: "string", type: "nominal", bin: undefined },
+    { selectedDataType: "temporal", type: "temporal", bin: undefined },
+  ] as const)(
+    "uses heatmap color bins only for numeric encodings ($selectedDataType)",
+    ({ selectedDataType, type, bin }) => {
+      expect(
+        getColorEncoding(ChartType.HEATMAP, {
+          general: {
+            colorByColumn: { field: "value", type: "number", selectedDataType },
+          },
+          color: { field: NONE_VALUE, bin: { maxbins: 8 } },
+        }),
+      ).toMatchObject({ field: "value", type, bin });
+    },
+  );
+
   it("should return undefined for pie charts", () => {
     const result = getColorEncoding(ChartType.PIE, {
       general: {
