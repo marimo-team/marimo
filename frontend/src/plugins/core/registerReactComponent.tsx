@@ -291,6 +291,7 @@ function PluginSlotInternal<T>(
               children: childNodes,
               host: hostElement,
               functions: functionMethods,
+              resetKey: resetNonce,
             })}
           </TooltipProvider>
         </Suspense>

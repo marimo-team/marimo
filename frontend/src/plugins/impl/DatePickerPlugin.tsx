@@ -6,6 +6,7 @@ import { z } from "zod";
 import { DatePicker } from "@/components/ui/date-picker";
 import type { IPlugin, IPluginProps, Setter } from "../types";
 import { Labeled } from "./common/labeled";
+import { useDraftValue } from "./common/use-draft-value";
 
 type T = string;
 
@@ -35,6 +36,7 @@ export class DatePickerPlugin implements IPlugin<T, Data> {
     return (
       <DatePickerComponent
         {...props.data}
+        resetKey={props.resetKey}
         value={props.value}
         setValue={props.setValue}
         disabled={props.data.disabled}
@@ -46,29 +48,40 @@ export class DatePickerPlugin implements IPlugin<T, Data> {
 interface DatePickerProps extends Data {
   value: T;
   setValue: Setter<T>;
+  resetKey?: number;
 }
 
 const DatePickerComponent = (props: DatePickerProps): JSX.Element => {
   const labelId = useId();
+  const [draft, setDraft] = useDraftValue(props.value, props.resetKey);
+  const minValue = parseDate(props.start);
+  const maxValue = parseDate(props.stop);
   const handleInput = (valueAsDate: CalendarDate | null) => {
     if (!valueAsDate) {
       return;
     }
 
     const isoStr = valueAsDate.toString();
-    props.setValue(isoStr);
+    setDraft(isoStr);
+    if (
+      valueAsDate.compare(minValue) >= 0 &&
+      valueAsDate.compare(maxValue) <= 0
+    ) {
+      props.setValue(isoStr);
+    }
   };
 
   return (
     <Labeled labelId={labelId} label={props.label} fullWidth={props.fullWidth}>
       <DatePicker
         granularity="day"
-        value={parseDate(props.value)}
+        value={parseDate(draft)}
+        validationBehavior="aria"
         onChange={handleInput}
         aria-labelledby={props.label ? labelId : undefined}
         aria-label={props.label ? undefined : "date picker"}
-        minValue={parseDate(props.start)}
-        maxValue={parseDate(props.stop)}
+        minValue={minValue}
+        maxValue={maxValue}
         isDisabled={props.disabled}
       />
     </Labeled>

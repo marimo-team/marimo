@@ -6,6 +6,7 @@ import { z } from "zod";
 import { DatePicker } from "@/components/ui/date-picker";
 import type { IPlugin, IPluginProps, Setter } from "../types";
 import { Labeled } from "./common/labeled";
+import { useDraftValue } from "./common/use-draft-value";
 
 type T = string;
 
@@ -37,6 +38,7 @@ export class DateTimePickerPlugin implements IPlugin<T, Data> {
     return (
       <DateTimePickerComponent
         {...props.data}
+        resetKey={props.resetKey}
         value={props.value}
         setValue={props.setValue}
       />
@@ -47,32 +49,67 @@ export class DateTimePickerPlugin implements IPlugin<T, Data> {
 interface DateTimePickerProps extends Data {
   value: T;
   setValue: Setter<T>;
+  resetKey?: number;
+}
+
+function truncate(
+  value: CalendarDateTime,
+  precision: Data["precision"],
+): CalendarDateTime {
+  switch (precision) {
+    case "hour":
+      return value.set({ minute: 0, second: 0 });
+    case "minute":
+      return value.set({ second: 0 });
+    case "second":
+      return value;
+  }
 }
 
 const DateTimePickerComponent = (props: DateTimePickerProps): JSX.Element => {
   const labelId = useId();
+  const [draft, setDraft] = useDraftValue(props.value, props.resetKey);
+  const minValue = parseDateTime(props.start);
+  const maxValue = parseDateTime(props.stop);
   const handleInput = (valueAsDateTime: CalendarDateTime | null) => {
     if (!valueAsDateTime) {
       return;
     }
 
-    const isoStr = valueAsDateTime.toString();
-    props.setValue(isoStr);
+    // React Aria keeps units finer than `precision`, which users can't see or
+    // edit, so a value that looks equal to a bound may fall just outside it.
+    const looksLike = (bound: CalendarDateTime) =>
+      truncate(valueAsDateTime, props.precision).compare(
+        truncate(bound, props.precision),
+      ) === 0;
+    let next = valueAsDateTime;
+    if (next.compare(minValue) < 0 && looksLike(minValue)) {
+      next = minValue;
+    } else if (next.compare(maxValue) > 0 && looksLike(maxValue)) {
+      next = maxValue;
+    }
+
+    const isoStr = next.toString();
+    setDraft(isoStr);
+    if (next.compare(minValue) >= 0 && next.compare(maxValue) <= 0) {
+      props.setValue(isoStr);
+    }
   };
 
   // Add null check and default to undefined when no value is provided
-  const parsedValue = props.value ? parseDateTime(props.value) : undefined;
+  const parsedValue = draft ? parseDateTime(draft) : undefined;
 
   return (
     <Labeled labelId={labelId} label={props.label} fullWidth={props.fullWidth}>
       <DatePicker
         granularity={props.precision}
         value={parsedValue}
+        validationBehavior="aria"
         onChange={handleInput}
         aria-labelledby={props.label ? labelId : undefined}
         aria-label={props.label ? undefined : "date time picker"}
-        minValue={parseDateTime(props.start)}
-        maxValue={parseDateTime(props.stop)}
+        minValue={minValue}
+        maxValue={maxValue}
         isDisabled={props.disabled}
       />
     </Labeled>

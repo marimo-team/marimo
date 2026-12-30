@@ -37,6 +37,12 @@ export interface IPluginProps<S, D, F = {}> {
   functions: F;
 
   /**
+   * Changes when the element is reset, so that plugins can discard local state
+   * that is not part of `value`.
+   */
+  resetKey?: number;
+
+  /**
    * Children elements.
    */
   children?: React.ReactNode | undefined;

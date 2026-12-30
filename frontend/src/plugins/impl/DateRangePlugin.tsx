@@ -6,6 +6,7 @@ import { z } from "zod";
 import { DateRangePicker } from "@/components/ui/date-picker";
 import type { IPlugin, IPluginProps, Setter } from "../types";
 import { Labeled } from "./common/labeled";
+import { useDraftValue } from "./common/use-draft-value";
 
 type T = [string, string];
 
@@ -35,6 +36,7 @@ export class DateRangePickerPlugin implements IPlugin<T, Data> {
     return (
       <DateRangePickerComponent
         {...props.data}
+        resetKey={props.resetKey}
         value={props.value}
         setValue={props.setValue}
       />
@@ -45,10 +47,14 @@ export class DateRangePickerPlugin implements IPlugin<T, Data> {
 interface DateRangePickerProps extends Data {
   value: T;
   setValue: Setter<T>;
+  resetKey?: number;
 }
 
 const DateRangePickerComponent = (props: DateRangePickerProps): JSX.Element => {
   const labelId = useId();
+  const [draft, setDraft] = useDraftValue(props.value, props.resetKey);
+  const minValue = parseDate(props.start);
+  const maxValue = parseDate(props.stop);
   const handleInput = (
     valueAsDateRange: {
       start: CalendarDate;
@@ -61,7 +67,14 @@ const DateRangePickerComponent = (props: DateRangePickerProps): JSX.Element => {
 
     const { start, end } = valueAsDateRange;
     const isoStrRange: T = [start.toString(), end.toString()];
-    props.setValue(isoStrRange);
+    setDraft(isoStrRange);
+    if (
+      start.compare(minValue) >= 0 &&
+      end.compare(maxValue) <= 0 &&
+      start.compare(end) <= 0
+    ) {
+      props.setValue(isoStrRange);
+    }
   };
 
   return (
@@ -69,14 +82,15 @@ const DateRangePickerComponent = (props: DateRangePickerProps): JSX.Element => {
       <DateRangePicker
         granularity="day"
         value={{
-          start: parseDate(props.value[0]),
-          end: parseDate(props.value[1]),
+          start: parseDate(draft[0]),
+          end: parseDate(draft[1]),
         }}
+        validationBehavior="aria"
         onChange={handleInput}
         aria-labelledby={props.label ? labelId : undefined}
         aria-label={props.label ? undefined : "date range picker"}
-        minValue={parseDate(props.start)}
-        maxValue={parseDate(props.stop)}
+        minValue={minValue}
+        maxValue={maxValue}
         isDisabled={props.disabled}
       />
     </Labeled>
