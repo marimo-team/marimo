@@ -3322,6 +3322,14 @@ def _install_subprocess_handlers(
         )
 
 
+def _schedule_signal_check(loop: asyncio.SelectorEventLoop) -> None:
+    # A signal delivered to a worker can leave its Python handler pending
+    # while the main thread waits in select(). Bound that wait without taking
+    # over the wakeup fd used by notebook signal handlers. The loop discards
+    # the timer when it closes, after pending tasks have finished cleanup.
+    loop.call_later(0.2, _schedule_signal_check, loop)
+
+
 def launch_kernel(
     control_queue: QueueType[CommandMessage],
     set_ui_element_queue: QueueType[BatchableCommand],
@@ -3408,6 +3416,11 @@ def launch_kernel(
                 # good reason.
                 async def run_control_loop() -> None:
                     if is_subprocess:
+                        loop = asyncio.get_running_loop()
+                        if sys.platform != "win32" and isinstance(
+                            loop, asyncio.SelectorEventLoop
+                        ):
+                            _schedule_signal_check(loop)
                         startup.close()
                         kernel.install_import_paths()
                     await listen_messages(
