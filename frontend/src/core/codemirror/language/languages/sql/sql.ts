@@ -60,7 +60,7 @@ import {
 import {
   customKeywordCompletionSource,
   literalSQLCompletions,
-  tablesCompletionSource,
+  sqlIdentifierCompletionSource,
 } from "./completion-sources";
 import { SCHEMA_CACHE } from "./completion-store";
 import { getSQLMode, type SQLMode } from "./sql-mode";
@@ -185,15 +185,13 @@ export class SQLLanguageAdapter implements LanguageAdapter<SQLLanguageAdapterMet
         defaultKeymap: false,
         activateOnTyping: true,
         override: [
-          // Completions for schema
-          literalSQLCompletions(tablesCompletionSource()),
+          sqlIdentifierCompletionSource(analysis.aliasCompletionSource),
           // Complete for variables in SQL {} blocks
           variableCompletionSource,
           // Completions for dialect keywords
           customKeywordCompletionSource(),
           // Completions based on the current query
           literalSQLCompletions(analysis.cteCompletionSource, "query"),
-          literalSQLCompletions(analysis.aliasCompletionSource, "query"),
           literalSQLCompletions(analysis.columnCompletionSource, "query"),
         ],
       }),
