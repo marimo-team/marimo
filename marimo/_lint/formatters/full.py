@@ -44,7 +44,7 @@ class FullFormatter(DiagnosticFormatter):
 
         location = filename
         if max(lines + (0,)) > 0:
-            location = f"{filename}:{lines[0]}:{columns[0]}"
+            location = f"{filename}:{lines[0] + 1}:{columns[0]}"
 
         header = f"{bold(severity_color(severity_str + '[' + diagnostic.name + ']'))}: {bold(diagnostic.message)}"
         header += "\n" + cyan(" --> ") + cyan(location)

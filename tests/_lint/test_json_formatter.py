@@ -294,7 +294,7 @@ def __():
         # Should be the full formatted string with colors and context
         assert "critical[test-format]" in result
         assert "Test diagnostic format method" in result
-        assert "test.py:5:10" in result
+        assert "test.py:6:10" in result
 
     def test_json_formatter_empty_diagnostics_list(self, tmp_path):
         """Test JSON result structure when no diagnostics are found."""

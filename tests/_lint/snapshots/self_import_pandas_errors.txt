@@ -1,5 +1,5 @@
 error[self-import]: Importing module 'pandas' conflicts with file name 'pandas.py'
- --> tests/_lint/test_files/pandas.py:8:1
+ --> tests/_lint/test_files/pandas.py:9:1
    8 | def _():
    9 |     import pandas as pd  # Should trigger MR001 if pandas exists in site-packages
      |     ^

@@ -1,5 +1,5 @@
 critical[multiple-definitions]: Variable 'x' is defined in multiple cells
- --> tests/_lint/test_files/multiple_definitions.py:9:1
+ --> tests/_lint/test_files/multiple_definitions.py:10:1
    9 |     print(1)
   10 |     x = 1
      |     ^
