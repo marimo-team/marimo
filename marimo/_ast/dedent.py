@@ -60,6 +60,7 @@ def _get_protected_lines(
     FSTRING_END = getattr(tokenize, "FSTRING_END", None)
 
     fstring_start_line: int | None = None
+    fstring_depth = 0
 
     for tok_type, tok_string, tok_start, tok_end, _ in tokens:
         # Regular triple-quoted strings: single STRING token spanning lines
@@ -70,17 +71,21 @@ def _get_protected_lines(
                 if i < n:
                     protected[i] = True
 
-        # Python 3.12+ f-strings: track FSTRING_START to FSTRING_END span
+        # Python 3.12+ f-strings: track outermost FSTRING_START to FSTRING_END span
         elif FSTRING_START and tok_type == FSTRING_START:
-            fstring_start_line = tok_start[0] - 1
+            if fstring_depth == 0:
+                fstring_start_line = tok_start[0] - 1
+            fstring_depth += 1
 
         elif FSTRING_END and tok_type == FSTRING_END:
-            if fstring_start_line is not None:
-                end_line = tok_end[0] - 1
-                for i in range(fstring_start_line + 1, end_line + 1):
-                    if i < n:
-                        protected[i] = True
-                fstring_start_line = None
+            if fstring_depth > 0:
+                fstring_depth -= 1
+                if fstring_depth == 0 and fstring_start_line is not None:
+                    end_line = tok_end[0] - 1
+                    for i in range(fstring_start_line + 1, end_line + 1):
+                        if i < n:
+                            protected[i] = True
+                    fstring_start_line = None
 
     return protected
 
