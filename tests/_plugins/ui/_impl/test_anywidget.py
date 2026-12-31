@@ -890,3 +890,40 @@ uses_static_plotly = "marimo-plotly" in html_output
         assert k.globals["uses_anywidget"] is True
         # FigureWidget should NOT use the static plotly path
         assert k.globals["uses_static_plotly"] is False
+
+    @staticmethod
+    async def test_rerun_closes_previous_widget(
+        k: Kernel, exec_req: ExecReqProvider
+    ) -> None:
+        await k.run(
+            [
+                exec_req.get_with_id(
+                    "0",
+                    """
+import ipywidgets
+w = ipywidgets.IntSlider(value=1)
+model_id = w._model_id
+"""
+                )
+            ]
+        )
+        old_id = k.globals["model_id"]
+        old_ref = weakref.ref(k.globals["w"])
+        assert old_id in WIDGET_COMM_MANAGER.comms
+
+        await k.run(
+            [
+                exec_req.get_with_id(
+                    "0",
+                    """
+import ipywidgets
+w = ipywidgets.IntSlider(value=2)
+model_id = w._model_id
+"""
+                )
+            ]
+        )
+        gc.collect()
+        assert k.globals["model_id"] != old_id
+        assert old_id not in WIDGET_COMM_MANAGER.comms
+        assert old_ref() is None
