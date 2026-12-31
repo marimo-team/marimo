@@ -407,7 +407,11 @@ _expanded.index = {df_name}.index
 
     elif transform.type == TransformType.UNIQUE:
         column_ids = transform.column_ids
-        return f"{df_name}.drop_duplicates({_list_of_strings(column_ids)}, keep={_as_literal(transform.keep)})"
+        # pandas uses False instead of "none", and "any" maps to "first"
+        keep = {"none": "False", "any": '"first"'}.get(
+            transform.keep, _as_literal(transform.keep)
+        )
+        return f"{df_name}.drop_duplicates({_list_of_strings(column_ids)}, keep={keep})"
 
     elif transform.type == TransformType.PIVOT:
         if not transform.index_column_ids:

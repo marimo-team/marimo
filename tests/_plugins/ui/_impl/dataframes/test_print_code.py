@@ -400,6 +400,25 @@ def test_polars_unique_order(keep: UniqueKeep, expected: list[int]) -> None:
     assert eval(code, {"df": df})["b"].to_list() == expected
 
 
+@pytest.mark.parametrize(
+    ("keep", "expected"),
+    [
+        ("first", [1, 2, 3]),
+        ("last", [3, 4, 5]),
+        ("none", [3]),
+        ("any", [1, 2, 3]),
+    ],
+)
+def test_pandas_unique_keep(keep: UniqueKeep, expected: list[int]) -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": ["b", "a", "c", "a", "b"], "b": [1, 2, 3, 4, 5]})
+    transform = UniqueTransform(
+        type=TransformType.UNIQUE, column_ids=["a"], keep=keep
+    )
+    code = python_print_pandas("df", list(df.columns), transform)
+    assert eval(code, {"df": df})["b"].to_list() == expected
+
+
 def _assert_filter_matches_runtime(
     namespace: dict[str, Any],
     condition: FilterCondition,
