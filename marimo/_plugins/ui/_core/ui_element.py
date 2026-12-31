@@ -269,10 +269,16 @@ class UIElement(Html, Generic[S, T]):
                 # we weren't asked to override the UI element's value
                 pass
 
-            for function in functions:
-                self._ctx.function_registry.register(
-                    namespace=self._id, function=function
-                )
+            # Legacy-only hosts rely on the registry to retain unbound outputs.
+            if self._models is None or self._contract is None:
+                registry = self._ctx.function_registry
+                for function in functions:
+                    registry.register(self._id, function)
+                if self._contract is not None:
+                    for name in self._contract.rpcs:
+                        registry.register(
+                            self._id, self._contract.bind(self, name)
+                        )
         frontend_value = self._frontend_initial_value(initial_value)
         self._initial_value_frontend = frontend_value
         self._value_frontend = frontend_value

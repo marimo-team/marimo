@@ -43,7 +43,7 @@ from marimo._config.provenance import ConfigPath
 from marimo._config.resolver import config_paths
 from marimo._config.schema_utils import default_if_unset
 from marimo._config.types import ExecutionType, OnCellChangeType
-from marimo._core.protocol import ExecutionId, Revision
+from marimo._core.protocol import ExecutionId, ModelId, Revision
 from marimo._dependencies.dependencies import DependencyManager
 from marimo._entrypoints.registry import EntryPointRegistry
 from marimo._messaging.cell_output import CellChannel
@@ -2925,7 +2925,7 @@ class Kernel:
 
     @kernel_tracer.start_as_current_span("function_call_request")
     async def function_call_request(
-        self, request: InvokeFunctionCommand
+        self, request: InvokeFunctionCommand, *, model_call: bool = False
     ) -> tuple[HumanReadableStatus, JSONType, bool]:
         """Execute a function call.
 
@@ -2933,6 +2933,7 @@ class Kernel:
 
         Args:
             request (InvokeFunctionRequest): The function call request.
+            model_call (bool): Validate model arguments and keep failures private.
 
         Returns:
             tuple[HumanReadableStatus, JSONType, bool]: A tuple containing:
@@ -2941,9 +2942,29 @@ class Kernel:
                 - found: True if the function was found, False otherwise
         """
         ctx = get_context()
-        function = ctx.function_registry.get_function(
-            request.namespace, request.function_name
-        )
+        if model_call:
+            models = ctx.ui_element_registry.models
+            function = (
+                models.resolve_call(
+                    ModelId(request.namespace), request.function_name
+                )
+                if models is not None
+                else None
+            )
+            if function is None:
+                return (
+                    HumanReadableStatus(
+                        code="error", message="Unknown model function"
+                    ),
+                    None,
+                    False,
+                )
+        else:
+            function = ctx.function_registry.get_function(
+                request.namespace, request.function_name
+            ) or ctx.ui_element_registry.legacy_function(
+                UIElementId(request.namespace), request.function_name
+            )
         error_title, error_message = "", ""
 
         def debug(title: str, message: str) -> None:
@@ -2992,7 +3013,7 @@ class Kernel:
             debug(error_title, error_message)
         else:
             found = True
-            LOGGER.debug("Executing RPC %s", request)
+            LOGGER.debug("Executing RPC %s", request.function_name)
             with (
                 command_console(function.cell_id, CallbackOutputNotification),
                 self._install_execution_context(cell_id=function.cell_id),
@@ -3011,7 +3032,10 @@ class Kernel:
                 # TODO(akshayka): Do UI elements created in function calls
                 # get cleared from the FE registry? This could be a leak.
                 try:
-                    response = cast(JSONType, function(request.args))
+                    response = cast(
+                        JSONType,
+                        function(request.args, strict_numbers=model_call),
+                    )
                     if asyncio.iscoroutine(response):
                         response = await response
                         return HumanReadableStatus(code="ok"), response, found
@@ -3026,9 +3050,13 @@ class Kernel:
                     debug(error_title, error_message)
                 except Exception as e:
                     error_title = "Exception"
-                    error_message = f"Function call (name: {request.function_name}, args: {request.args}) failed with exception {e!s}"
-                    LOGGER.info(error_message, exc_info=True)
-                    debug(error_title, error_message)
+                    if model_call:
+                        # Only the caller receives a model error, never the shared console.
+                        error_message = str(e) or type(e).__name__
+                    else:
+                        error_message = f"Function call (name: {request.function_name}, args: {request.args}) failed with exception {e!s}"
+                        LOGGER.info(error_message, exc_info=True)
+                        debug(error_title, error_message)
 
         # Couldn't call function, or function call failed
         return (

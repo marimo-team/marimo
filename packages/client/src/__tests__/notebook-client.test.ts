@@ -207,31 +207,6 @@ describe("NotebookClient", () => {
     });
   });
 
-  it("sends named arguments and returns the function result directly", async () => {
-    const args = Protocol.ModelCallRequest.parse(
-      readFixture("../experimental/model/fixtures/call-request.json"),
-    );
-    const page = readFixture(
-      "../experimental/model/fixtures/call-response.json",
-    );
-    const { notebook, sent } = connect(() => json(200, page));
-    expect(
-      await notebook.callModel("table", "search", args, {
-        idempotencyKey: "page",
-      }),
-    ).toEqual({
-      ok: true,
-      status: 200,
-      data: page,
-    });
-    await expectModelRequest(sent(), {
-      method: "POST",
-      path: "table/calls/search",
-      key: "page",
-      body: args,
-    });
-  });
-
   it("queues a model message without waiting for a runtime reply", async () => {
     const message = Protocol.ModelSendRequest.parse(
       readFixture("../experimental/model/fixtures/send-request.json"),
@@ -638,7 +613,7 @@ describe("NotebookClient", () => {
       "notebook.edit": "edit",
       "notebook.emit": "emit",
       "model.write": "writeModel",
-      "model.call": "callModel",
+      "model.call": "model",
       "model.send": "sendModelMessage",
       "notebook.save": "save",
       "runtime.start": "start",
@@ -663,11 +638,16 @@ function over(reply: (call: unstable_NotebookCall) => unknown) {
 describe("NotebookClient.unstable_over", () => {
   it("preserves a JSON null result on the call transport", async () => {
     const { notebook } = over(() => ({ status: 200, body: null }));
-    expect(await notebook.callModel("widget", "clear", {})).toEqual({
-      ok: true,
-      status: 200,
-      data: null,
-    });
+    const widget = notebook.model(
+      { id: "widget", contract: "test", config: {}, state: {} },
+      {
+        id: "test",
+        config: z.object({}),
+        state: z.object({}),
+        rpcs: { clear: { args: z.object({}), result: z.null() } },
+      },
+    );
+    expect(await widget.rpcs.clear({})).toBeNull();
   });
 
   it("decodes a bodyless emit reply on the call transport", async () => {

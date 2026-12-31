@@ -9,6 +9,7 @@ import type { JsonValue, Model, ModelId } from "@marimo-team/client/protocol";
 import { atom } from "jotai/vanilla";
 import type { z } from "zod";
 import { Logger } from "@/utils/Logger";
+import { Objects } from "@/utils/objects";
 import type { JotaiStore } from "../state/jotai";
 import type { NotebookReplica, ReplicaFrame } from "./replica";
 
@@ -47,15 +48,53 @@ export function createModelDrafts({
   frame: ReplicaFrame;
   signal: AbortSignal;
 }) {
-  const bindModelAtom = atom((get) => {
-    const notebook = get(replica.notebookAtom);
-    const backend = get(replica.backendAtom);
-    if (!notebook?.operations.includes("model.write") || !backend) {
-      return null;
-    }
-    const client = backend.notebook(notebook.id);
-    return client.model?.bind(client) ?? null;
-  });
+  function modelFor(operation: "model.write" | "model.call") {
+    return atom((get) => {
+      const notebook = get(replica.notebookAtom);
+      const backend = get(replica.backendAtom);
+      if (!notebook?.operations.includes(operation) || !backend) {
+        return null;
+      }
+      const client = backend.notebook(notebook.id);
+      return client.model?.bind(client) ?? null;
+    });
+  }
+
+  const bindForWrite = modelFor("model.write");
+  const bindForCall = modelFor("model.call");
+
+  function rpcs<Config, State extends ModelState, Rpcs extends WidgetRpcs>(
+    id: ModelId,
+    contract: ModelContract<Config, State, Rpcs>,
+  ) {
+    type Methods = WidgetModel<Config, State, Rpcs>["rpcs"];
+    const recordAtom = atom((get) => get(replica.modelsAtom).get(id));
+    const methods = atom((get) => {
+      const bindModel = get(bindForCall);
+      const record = get(recordAtom);
+      return bindModel && record?.contract === contract.id
+        ? bindModel(record, contract).rpcs
+        : null;
+    });
+
+    // A view can keep its callbacks through patches and reconnects.
+    return Objects.mapValues(
+      contract.rpcs ?? {},
+      (_, name: string) =>
+        async (...[args, options]: Parameters<Methods[string]>) => {
+          const current = !signal.aborted && store.get(methods);
+          if (!current) {
+            throw new Error("Widget call unavailable");
+          }
+          return current[name](args, {
+            ...options,
+            signal: options?.signal
+              ? AbortSignal.any([signal, options.signal])
+              : signal,
+          });
+        },
+    ) as Methods;
+  }
 
   interface Draft {
     changes: Changes;
@@ -71,7 +110,7 @@ export function createModelDrafts({
     const { id, contract, changes } = edit;
     if (
       signal.aborted ||
-      !get(bindModelAtom) ||
+      !get(bindForWrite) ||
       get(replica.modelsAtom).get(id)?.contract !== contract.id
     ) {
       return;
@@ -91,7 +130,7 @@ export function createModelDrafts({
         record?.contract === contract.id && {
           record,
           displayed: get(frame.modelsAtom).get(id),
-          bindModel: get(bindModelAtom),
+          bindModel: get(bindForWrite),
         }
       );
     });
@@ -177,8 +216,9 @@ export function createModelDrafts({
   }
 
   return {
+    rpcs,
     drafts,
     patchAtom,
-    writableAtom: atom((get) => get(bindModelAtom) !== null),
+    writableAtom: atom((get) => get(bindForWrite) !== null),
   };
 }
