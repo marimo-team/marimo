@@ -8,12 +8,98 @@ import type * as PlotlyTypes from "plotly.js";
 // @ts-expect-error — no type declarations for dist path, we use PlotlyTypes above
 import Plotly from "plotly.js/dist/plotly";
 import { useEffect, useRef } from "react";
+import { isSceneLayoutKey } from "./usePlotlyLayout";
 
-// Plotly attaches `on` and `removeListener` to the DOM element at runtime.
+interface PlotlySceneFullLayout {
+  dragmode?: PlotlyTypes.Scene["dragmode"];
+  _scene?: {
+    getCamera?: () => PlotlyTypes.Scene["camera"];
+  };
+}
+
+// Plotly attaches `on`, `removeListener`, and `_fullLayout` to the DOM element at runtime.
 // The @types/plotly.js PlotlyHTMLElement type includes `on` and `removeAllListeners`
-// but not the per-handler `removeListener`. We extend the type to include it.
+// but not the per-handler `removeListener` or internal `_fullLayout`. We extend the type to include them.
 interface PlotlyElement extends PlotlyTypes.PlotlyHTMLElement {
   removeListener(event: string, handler: (...args: never[]) => void): void;
+  _fullLayout?: Record<string, unknown>;
+}
+
+function getSceneUiRevision(
+  layout: Partial<PlotlyTypes.Layout>,
+  sceneKey: string,
+): unknown {
+  const scene = (layout as Record<string, unknown>)[sceneKey];
+  if (scene && typeof scene === "object" && "uirevision" in scene) {
+    const sceneRev = (scene as { uirevision?: unknown }).uirevision;
+    if (sceneRev !== undefined) {
+      return sceneRev;
+    }
+  }
+  return layout.uirevision;
+}
+
+/**
+ * Reads live 3D WebGL camera and dragmode from Plotly's rendered `_fullLayout`
+ * before `Plotly.react` runs, preserving interactions (such as mouse-wheel zoom)
+ * that Plotly does not always write back to `layout` or emit via `plotly_relayout`.
+ * Preservation is gated per scene on a truthy `scene.uirevision ?? layout.uirevision`
+ * matching the immediately preceding render.
+ */
+function withLiveSceneCameras(
+  el: PlotlyElement,
+  layout: Partial<PlotlyTypes.Layout>,
+  prevGlobalRevision: unknown,
+  prevSceneRevisions: Map<string, unknown>,
+): {
+  layout: Partial<PlotlyTypes.Layout>;
+  nextSceneRevisions: Map<string, unknown>;
+} {
+  const fullLayout = el._fullLayout;
+  const nextSceneRevisions = new Map<string, unknown>();
+  const sceneKeys = new Set<string>([
+    ...Object.keys(layout).filter(isSceneLayoutKey),
+    ...(fullLayout ? Object.keys(fullLayout).filter(isSceneLayoutKey) : []),
+  ]);
+
+  let updated: Record<string, unknown> | null = null;
+  for (const key of sceneKeys) {
+    const effectiveRev = getSceneUiRevision(layout, key);
+    nextSceneRevisions.set(key, effectiveRev);
+
+    const prevRev = prevSceneRevisions.has(key)
+      ? prevSceneRevisions.get(key)
+      : prevGlobalRevision;
+    if (!effectiveRev || effectiveRev !== prevRev) {
+      continue;
+    }
+
+    const rawFullScene = fullLayout?.[key];
+    if (!rawFullScene || typeof rawFullScene !== "object") {
+      continue;
+    }
+    const fullScene = rawFullScene as PlotlySceneFullLayout;
+    const liveCamera = fullScene._scene?.getCamera?.();
+    if (!liveCamera && fullScene.dragmode === undefined) {
+      continue;
+    }
+    if (!updated) {
+      updated = { ...layout };
+    }
+    const baseScene = updated[key];
+    updated[key] = {
+      ...(baseScene && typeof baseScene === "object" ? baseScene : {}),
+      ...(fullScene.dragmode !== undefined
+        ? { dragmode: fullScene.dragmode }
+        : {}),
+      ...(liveCamera ? { camera: liveCamera } : {}),
+    };
+  }
+
+  return {
+    layout: (updated as Partial<PlotlyTypes.Layout>) ?? layout,
+    nextSceneRevisions,
+  };
 }
 
 export interface Figure {
@@ -69,6 +155,9 @@ export const Plot = (props: PlotProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const pendingRender = useRef<Promise<boolean> | null>(null);
   const needsMathRedraw = useRef(!props.mathJaxReady);
+  const prevGlobalUiRevision =
+    useRef<PlotlyTypes.Layout["uirevision"]>(undefined);
+  const prevSceneRevisions = useRef<Map<string, unknown>>(new Map());
 
   const {
     data,
@@ -89,7 +178,17 @@ export const Plot = (props: PlotProps) => {
       return;
     }
 
-    pendingRender.current = Plotly.react(el, data, layout, config)
+    const { layout: effectiveLayout, nextSceneRevisions } =
+      withLiveSceneCameras(
+        el as unknown as PlotlyElement,
+        layout,
+        prevGlobalUiRevision.current,
+        prevSceneRevisions.current,
+      );
+    prevGlobalUiRevision.current = layout.uirevision;
+    prevSceneRevisions.current = nextSceneRevisions;
+
+    pendingRender.current = Plotly.react(el, data, effectiveLayout, config)
       .then(() => {
         if (frames && frames.length > 0) {
           return Plotly.addFrames(el as unknown as PlotlyTypes.Root, frames);
