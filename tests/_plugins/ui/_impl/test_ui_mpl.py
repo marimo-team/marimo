@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -461,3 +462,82 @@ def test_lasso_selection_get_mask_datetime() -> None:
     assert not mask[0]  # outside triangle
     assert mask[1]  # inside triangle
     assert not mask[2]  # outside triangle
+
+
+@pytest.mark.parametrize("as_datetime64", [False, True])
+@pytest.mark.parametrize("date_axis", ["x", "y"])
+@pytest.mark.parametrize("numbers", [[10, 20, 30, 40], [1.5, 2.5, 3.5, 4.5]])
+def test_get_mask_dates_against_numbers(
+    as_datetime64: bool, date_axis: str, numbers: list[float]
+) -> None:
+    """Only the date axis is converted, so a time series can be selected."""
+    dates = [datetime(2026, 1, day) for day in range(1, 5)]
+    date_min = date2num(datetime(2026, 1, 1, 12))
+    date_max = date2num(datetime(2026, 1, 3, 12))
+    number_min = numbers[0] + 0.5
+    number_max = numbers[2] + 0.5
+    coords = (
+        np.array(dates, dtype="datetime64[ns]") if as_datetime64 else dates
+    )
+
+    if date_axis == "x":
+        x, y = coords, numbers
+        x_min, x_max, y_min, y_max = date_min, date_max, number_min, number_max
+    else:
+        x, y = numbers, coords
+        x_min, x_max, y_min, y_max = number_min, number_max, date_min, date_max
+
+    box = BoxSelection(x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
+    lasso = LassoSelection(
+        vertices=(
+            (x_min, y_min),
+            (x_max, y_min),
+            (x_max, y_max),
+            (x_min, y_max),
+        )
+    )
+    expected = [False, True, True, False]
+    np.testing.assert_array_equal(box.get_mask(x, y), expected)
+    np.testing.assert_array_equal(lasso.get_mask(x, y), expected)
+
+
+def test_get_mask_object_numbers() -> None:
+    """Numbers in an object array are not read as dates."""
+    values = [Decimal(1), Decimal(2), None]
+    box = BoxSelection(x_min=1.5, x_max=2.5, y_min=1.5, y_max=2.5)
+    np.testing.assert_array_equal(
+        box.get_mask(values, values), [False, True, False]
+    )
+
+
+@pytest.mark.parametrize("unit", ["D", "s", "us", "ns"])
+def test_get_mask_object_datetime64(unit: str) -> None:
+    """Dates in an object array are not read as numbers."""
+    dates = np.array(
+        [None, *(np.datetime64(f"2026-01-0{day}", unit) for day in (2, 3, 4))],
+        dtype=object,
+    )
+    numbers = [10, 20, 30, 40]
+    x_min = date2num(datetime(2026, 1, 1, 12))
+    x_max = date2num(datetime(2026, 1, 3, 12))
+    box = BoxSelection(x_min=x_min, x_max=x_max, y_min=15, y_max=35)
+    lasso = LassoSelection(
+        vertices=((x_min, 15), (x_max, 15), (x_max, 35), (x_min, 35))
+    )
+    expected = [False, True, True, False]
+    np.testing.assert_array_equal(box.get_mask(dates, numbers), expected)
+    np.testing.assert_array_equal(lasso.get_mask(dates, numbers), expected)
+
+
+@pytest.mark.parametrize("numbers", [[10, 20, 30, 40], [1.5, 2.5, 3.5, 4.5]])
+def test_get_mask_timedelta64(numbers: list[float]) -> None:
+    """Durations are selected where matplotlib plots them."""
+    durations = np.array([1, 2, 3, 4], dtype="timedelta64[D]")
+    y_min, y_max = numbers[0] + 0.5, numbers[2] + 0.5
+    box = BoxSelection(x_min=1.5, x_max=3.5, y_min=y_min, y_max=y_max)
+    lasso = LassoSelection(
+        vertices=((1.5, y_min), (3.5, y_min), (3.5, y_max), (1.5, y_max))
+    )
+    expected = [False, True, True, False]
+    np.testing.assert_array_equal(box.get_mask(durations, numbers), expected)
+    np.testing.assert_array_equal(lasso.get_mask(durations, numbers), expected)

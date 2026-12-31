@@ -28,14 +28,29 @@ class MatplotlibSelection(Protocol):
     def get_mask(self, x: ArrayLike, y: ArrayLike) -> NDArray[np.bool_]: ...
 
 
-def _to_numeric(arr: NDArray[Any]) -> NDArray[Any]:
-    """Convert a numpy array to matplotlib's numeric representation.
+def _to_numeric(values: ArrayLike) -> NDArray[Any]:
+    """Convert coordinates to the numbers matplotlib plots them at.
 
-    Only called on the slow path when a direct comparison raises
-    `TypeError` (e.g. datetime vs float).  Uses
-    `matplotlib.dates.date2num` which handles `datetime.datetime`,
-    `datetime.date`, and `numpy.datetime64`.
+    Selection bounds are plain floats, and dates are plotted at their
+    `matplotlib.dates.date2num` value. Numbers must not go through
+    `date2num`, which would read them as microseconds since the epoch.
     """
+    import numpy as np
+
+    arr = np.asarray(values)
+    # Numbers, and `timedelta64`, which is plotted as a plain count.
+    if arr.dtype.kind in "biufm":
+        return arr.astype(float, copy=False)
+    # `np.datetime64` objects also cast to float, but to a count of their own
+    # unit, so leave them to `date2num`.
+    if arr.dtype.kind == "O" and not any(
+        isinstance(value, np.datetime64) for value in arr.flat
+    ):
+        try:
+            return arr.astype(float)
+        except (TypeError, ValueError):
+            pass
+
     from matplotlib.dates import date2num  # type: ignore[import-untyped]
 
     return date2num(arr)  # type: ignore[no-any-return,no-untyped-call]
@@ -68,26 +83,14 @@ class BoxSelection:
             A boolean numpy array where `True` indicates the point is
             within the selection.
         """
-        import numpy as np
-
-        x_arr = np.asarray(x)
-        y_arr = np.asarray(y)
-        try:
-            return (
-                (x_arr >= self.x_min)
-                & (x_arr <= self.x_max)
-                & (y_arr >= self.y_min)
-                & (y_arr <= self.y_max)
-            )
-        except TypeError:
-            x_arr = _to_numeric(x_arr)
-            y_arr = _to_numeric(y_arr)
-            return (
-                (x_arr >= self.x_min)
-                & (x_arr <= self.x_max)
-                & (y_arr >= self.y_min)
-                & (y_arr <= self.y_max)
-            )
+        x_arr = _to_numeric(x)
+        y_arr = _to_numeric(y)
+        return (
+            (x_arr >= self.x_min)
+            & (x_arr <= self.x_max)
+            & (y_arr >= self.y_min)
+            & (y_arr <= self.y_max)
+        )
 
 
 @dataclass(frozen=True)
@@ -114,17 +117,8 @@ class LassoSelection:
         import numpy as np
         from matplotlib.path import Path  # type: ignore[import-untyped]
 
-        x_arr = np.asarray(x)
-        y_arr = np.asarray(y)
-        path = Path(self.vertices)
-        try:
-            points = np.column_stack([x_arr, y_arr])
-            return path.contains_points(points)
-        except TypeError:
-            x_arr = _to_numeric(x_arr)
-            y_arr = _to_numeric(y_arr)
-            points = np.column_stack([x_arr, y_arr])
-            return path.contains_points(points)
+        points = np.column_stack([_to_numeric(x), _to_numeric(y)])
+        return Path(self.vertices).contains_points(points)
 
 
 @dataclass(frozen=True)
