@@ -5,7 +5,7 @@ import { Tooltip } from "radix-ui";
 
 const TooltipProvider = Tooltip.Provider;
 
-import { useAtomValue } from "jotai";
+import { useAtomValue, useStore } from "jotai";
 import { lazy, useEffect } from "react";
 import { Controls } from "@/components/editor/controls/Controls";
 import { SandboxController } from "@/components/editor/chrome/panels/sandbox-controller";
@@ -27,6 +27,7 @@ import { CellArray } from "../components/editor/renderers/cell-array";
 import { CellsRenderer } from "../components/editor/renderers/cells-renderer";
 import { useHotkey } from "../hooks/useHotkey";
 import { hasCellsAtom } from "./cells/cells";
+import { followCollapsedHeadings } from "./cells/collapsed-headings";
 import { interruptRuntime, notebookIsRunningAtom } from "./executions";
 import { store } from "./state/jotai";
 import { numColumnsAtom } from "./cells/layout";
@@ -74,6 +75,7 @@ export const EditApp: React.FC<EditAppProps> = ({
   const viewState = useAtomValue(viewStateAtom);
   const numColumns = useAtomValue(numColumnsAtom);
   const filename = useFilename();
+  const appStore = useStore();
   const { sendComponentValues } = useRequestClient();
 
   const isEditing = viewState.mode === "edit";
@@ -87,6 +89,13 @@ export const EditApp: React.FC<EditAppProps> = ({
       RuntimeState.INSTANCE.stop();
     };
   }, [sendComponentValues]);
+
+  // Restore and keep collapsed markdown headings in sync with localStorage
+  useEffect(() => {
+    const controller = new AbortController();
+    followCollapsedHeadings({ store: appStore, signal: controller.signal });
+    return () => controller.abort();
+  }, [appStore]);
 
   // Update document title whenever filename or app_title changes
   useEffect(() => {

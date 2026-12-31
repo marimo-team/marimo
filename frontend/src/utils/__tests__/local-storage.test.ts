@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { createStore } from "jotai";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { TestUtils } from "@/__tests__/test-helpers";
@@ -73,5 +74,47 @@ describe("NotebookScopedLocalStorage", () => {
 
     expect(storage.createScopedKey(KEY, "other.py")).toEqual("test:other.py");
     expect(storage.get(KEY)).toEqual({ name: "Jane Doe", age: 25 });
+  });
+
+  it("supports custom store and requireFilename safe null no-op", () => {
+    const customStore = createStore();
+    window.localStorage.setItem(
+      `${KEY}:existing.py`,
+      JSON.stringify({ name: "Existing", age: 40 }),
+    );
+    window.localStorage.setItem(
+      `${KEY}:stale.py`,
+      JSON.stringify({ name: "Stale", age: 99 }),
+    );
+
+    storage = new NotebookScopedLocalStorage(KEY, schema, getDefaultValue, {
+      store: customStore,
+      requireFilename: true,
+    });
+
+    // When filename is null, reads return default and writes/removes are no-ops
+    expect(storage.get(KEY)).toEqual(getDefaultValue());
+    storage.set(KEY, { name: "Ignored", age: 1 });
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+
+    // Naming from null does not overwrite existing.py
+    customStore.set(filenameAtom, "existing.py");
+    expect(storage.get(KEY)).toEqual({ name: "Existing", age: 40 });
+
+    // Renaming migrates stored value and clears previous key
+    customStore.set(filenameAtom, "renamed.py");
+    expect(window.localStorage.getItem(`${KEY}:existing.py`)).toBeNull();
+    expect(storage.get(KEY)).toEqual({ name: "Existing", age: 40 });
+
+    // Removing and renaming clears stale target key
+    storage.remove(KEY);
+    customStore.set(filenameAtom, "stale.py");
+    expect(window.localStorage.getItem(`${KEY}:stale.py`)).toBeNull();
+
+    // Clearing filename returns to safe no-op without deleting stored data
+    storage.set(KEY, { name: "Saved", age: 50 });
+    customStore.set(filenameAtom, null);
+    expect(storage.get(KEY)).toEqual(getDefaultValue());
+    expect(window.localStorage.getItem(`${KEY}:stale.py`)).not.toBeNull();
   });
 });
