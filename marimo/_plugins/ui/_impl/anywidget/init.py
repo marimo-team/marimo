@@ -21,15 +21,15 @@ from marimo._runtime.context import ContextNotInitializedError, get_context
 
 
 class CommLifecycleItem(CellLifecycleItem):
-    def __init__(self, comm: MarimoComm) -> None:
-        self._comm = comm
+    def __init__(self, widget: ipywidgets.Widget) -> None:
+        self._widget = widget
 
     def create(self, context: RuntimeContext) -> None:
         del context
 
     def dispose(self, context: RuntimeContext, deletion: bool) -> bool:
         del context, deletion
-        self._comm.close()
+        self._widget.close()
         return True
 
 
@@ -69,7 +69,7 @@ def init_marimo_widget(w: ipywidgets.Widget) -> None:
     except ContextNotInitializedError:
         return
     try:
-        ctx.cell_lifecycle_registry.add(CommLifecycleItem(w.comm))
+        ctx.cell_lifecycle_registry.add(CommLifecycleItem(w))
     except NoOwningCellError:
         # The comm is already open. Closing the whole widget also drops it
         # from ipywidgets' instance registry.
