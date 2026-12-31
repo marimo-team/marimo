@@ -66,12 +66,16 @@ jobs:
         with:
           python-version: '3.13'
           enable-cache: true
-      - name: Check stream and second-turn history
+      - name: Check server requirements and chat compatibility
         id: protocol
         shell: bash
         run: |
           requirement=$(uv run --no-project --python 3.13 --with packaging python scripts/check_ai_sdk_compatibility.py --requirement "${{ matrix.resolution }}")
-          uv run --no-project --python 3.13 --with-editable . --with "$requirement" python scripts/check_ai_sdk_compatibility.py
+          args=()
+          if [[ "${{ matrix.resolution }}" == latest ]]; then
+            args+=(--check-provider-extras)
+          fi
+          uv run --no-project --python 3.13 --with-editable . --with "$requirement" python scripts/check_ai_sdk_compatibility.py "${args[@]}"
       - name: Report dependency rollout requirement
         if: failure() && steps.protocol.outcome == 'failure'
         shell: bash
