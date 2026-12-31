@@ -24,6 +24,7 @@ jobs:
     runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
+      widgets: ${{ steps.filter.outputs.widgets }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3
@@ -36,6 +37,25 @@ jobs:
               - 'packages/**'
               - 'protocols/host/**'
               - 'pnpm-workspace.yaml'
+            widgets:
+              # Widget schemas import Python types outside the contract modules.
+              - 'marimo/**/*.py'
+              - 'scripts/generate_widget_contracts.py'
+              - 'packages/client/**'
+              - 'pyproject.toml'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+
+  widget_contracts:
+    needs: changes
+    if: ${{ needs.changes.outputs.widgets == 'true' }}
+    name: 🔎 Check widget contracts
+    runs-on: "${{ vars.CI_RUNNER_SMALL || 'ubuntu-latest' }}"
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/install
+      - run: pnpm --dir packages/client codegen:widgets:check
 
   lint_frontend:
     needs: changes
