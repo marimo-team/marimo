@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import importlib.util
 import pathlib
 import sys
 import textwrap
@@ -375,6 +376,59 @@ async def test_reload_nested_module_import_module_autorun(
     assert not k.graph.cells[er_1.cell_id].stale
     assert not k.graph.cells[er_2.cell_id].stale
     assert not k.graph.cells[er_3.cell_id].stale
+    assert k.globals["x"] == 2
+
+
+async def test_reload_relative_import(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    py_modname: str,
+    execution_kernel: Kernel,
+    exec_req: ExecReqProvider,
+):
+    k = execution_kernel
+    monkeypatch.syspath_prepend(tmp_path)
+    package = tmp_path / py_modname
+    package.mkdir()
+    (package / "__init__.py").touch()
+    constants = package / "constants.py"
+    constants.write_text("A = 1")
+    (package / "core.py").write_text(
+        textwrap.dedent(
+            """
+            from . import constants
+
+            def foo():
+                return constants.A
+            """
+        )
+    )
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config.runtime.auto_reload = "lazy"
+    k.set_user_config(UpdateUserConfigCommand(config=config.to_dict()))
+    await k.run(
+        [
+            er_1 := exec_req.get(f"from {py_modname}.core import foo"),
+            er_2 := exec_req.get("x = foo()"),
+            er_3 := exec_req.get("pass"),
+        ]
+    )
+    assert k.globals["x"] == 1
+    update_file(constants, "A = 2")
+
+    # wait for the watcher to pick up the change
+    retries = 0
+    while retries < 15:
+        await asyncio.sleep(INTERVAL)
+        retries += 1
+        if k.graph.cells[er_1.cell_id].stale:
+            break
+
+    assert k.graph.cells[er_1.cell_id].stale
+    assert k.graph.cells[er_2.cell_id].stale
+    assert not k.graph.cells[er_3.cell_id].stale
+    await k.run_stale_cells()
     assert k.globals["x"] == 2
 
 
@@ -1012,6 +1066,55 @@ class TestDependsOn:
         )
         assert result is expected
 
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
+            ("from .constants import A", "mypkg.sub.constants"),
+            ("from . import constants", "mypkg.sub.constants"),
+            ("from ..constants import A", "mypkg.constants"),
+            ("from .. import constants", "mypkg.constants"),
+            ("from . import constants\nimport other", "other"),
+            # An import that can't be followed must not hide the others.
+            ("import namespace.mod\nimport other", "other"),
+            ("from .uses_namespace import A\nimport other", "other"),
+        ],
+    )
+    def test_depends_on_import_forms(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        source: str,
+        target: str,
+    ):
+        monkeypatch.syspath_prepend(tmp_path)
+        files = {
+            "mypkg/__init__.py": "",
+            "mypkg/constants.py": "A = 1",
+            "mypkg/sub/__init__.py": "",
+            "mypkg/sub/constants.py": "A = 1",
+            "mypkg/sub/uses_namespace.py": "import namespace.mod\nA = 1",
+            "mypkg/sub/core.py": source,
+            "namespace/mod.py": "",
+            "other.py": "",
+        }
+        for name, contents in files.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+
+        def load(name: str) -> types.ModuleType:
+            path = tmp_path / f"{name.replace('.', '/')}.py"
+            spec = importlib.util.spec_from_file_location(name, path)
+            assert spec is not None
+            return importlib.util.module_from_spec(spec)
+
+        src = load("mypkg.sub.core")
+        dependency = load(target)
+
+        assert _depends_on(
+            src, {dependency}, {dependency.__file__}, set(), ModuleReloader()
+        )
+
     def test_depends_on_no_dependency(self):
         """Test _depends_on returns False when no dependency"""
         src_module = types.ModuleType("src")
@@ -1028,6 +1131,19 @@ class TestDependsOn:
             src_module, target_modules, target_filenames, set(), reloader
         )
         assert result is False
+
+    def test_depends_on_module_with_unusual_spec(self, tmp_path: pathlib.Path):
+        """A module can replace itself with an object that fakes attributes"""
+        src = types.ModuleType("src")
+        src.__file__ = str(tmp_path / "src.py")
+        (tmp_path / "src.py").write_text("import other")
+        src.__spec__ = "not a spec"  # type: ignore[assignment]
+        target = types.ModuleType("target")
+        target.__file__ = str(tmp_path / "target.py")
+
+        assert not _depends_on(
+            src, {target}, {target.__file__}, set(), ModuleReloader()
+        )
 
     def test_depends_on_module_without_file(self):
         """Test _depends_on with module without __file__"""
