@@ -46,7 +46,7 @@ import type { ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import type {
   ContentBlock,
   RequestPermissionResponse,
-} from "@zed-industries/agent-client-protocol";
+} from "@agentclientprotocol/sdk";
 import {
   addContextCompletion,
   CONTEXT_TRIGGER,

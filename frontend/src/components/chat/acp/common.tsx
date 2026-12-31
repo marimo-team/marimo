@@ -1,6 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
-import type { RequestPermissionResponse } from "@zed-industries/agent-client-protocol";
+import type { RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import {
   CheckCircleIcon,
   Loader2,
