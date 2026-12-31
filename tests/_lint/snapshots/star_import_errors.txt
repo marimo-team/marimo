@@ -1,5 +1,5 @@
 critical[invalid-syntax]: Importing symbols with `import *` is not allowed in marimo.
- --> tests/_lint/test_files/star_import.py:9:1
+ --> tests/_lint/test_files/star_import.py:10:1
    9 |     # This should trigger MB005 - syntax error with star import hint
   10 |     from math import *
      |     ^
@@ -7,7 +7,7 @@ critical[invalid-syntax]: Importing symbols with `import *` is not allowed in ma
 hint: Star imports are incompatible with marimo's reactive execution. Use 'import module' and access members with dot notation instead. See: https://docs.marimo.io/guides/understanding_errors/import_star/
 
 critical[invalid-syntax]: Importing symbols with `import *` is not allowed in marimo.
- --> tests/_lint/test_files/star_import.py:16:1
+ --> tests/_lint/test_files/star_import.py:17:1
   16 | def _():
   17 |     from pandas import *
      |     ^
@@ -15,7 +15,7 @@ critical[invalid-syntax]: Importing symbols with `import *` is not allowed in ma
 hint: Star imports are incompatible with marimo's reactive execution. Use 'import module' and access members with dot notation instead. See: https://docs.marimo.io/guides/understanding_errors/import_star/
 
 critical[invalid-syntax]: Importing symbols with `import *` is not allowed in marimo.
- --> tests/_lint/test_files/star_import.py:44:1
+ --> tests/_lint/test_files/star_import.py:45:1
   44 |     # comments
   45 |     from os import *
      |     ^

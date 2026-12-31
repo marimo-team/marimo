@@ -1,5 +1,5 @@
 warning[sql-parse-error]: Expecting ). Line 19, Col: 32.
- --> tests/_lint/test_files/sql_parsing_errors.py:36:31
+ --> tests/_lint/test_files/sql_parsing_errors.py:37:31
   36 |                 AND
   37 |                 descendants NOT NULL
      |                                  ^

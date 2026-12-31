@@ -1,61 +1,61 @@
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:7:0
+ --> tests/_lint/test_files/mixed_issues.py:8:0
    7 | app._unparsable_cell(
    8 |     r"""
      |     ^
    9 |     This is a syntax error
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:27:0
+ --> tests/_lint/test_files/mixed_issues.py:28:0
   27 | app._unparsable_cell(
   28 |     r"""
      |     ^
   29 |     This is another syntax error
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:41:0
+ --> tests/_lint/test_files/mixed_issues.py:42:0
   41 | app._unparsable_cell(
   42 |     r"""
      |     ^
   43 |     from math import *
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:63:0
+ --> tests/_lint/test_files/mixed_issues.py:64:0
   63 | app._unparsable_cell(
   64 |     r"""
      |     ^
   65 |     x = 1 +
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:86:0
+ --> tests/_lint/test_files/mixed_issues.py:87:0
   86 | app._unparsable_cell(
   87 |     r"""
      |     ^
   88 |     def broken(
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:110:0
+ --> tests/_lint/test_files/mixed_issues.py:111:0
  110 | app._unparsable_cell(
  111 |     r"""
      |     ^
  112 |     class Broken
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:133:0
+ --> tests/_lint/test_files/mixed_issues.py:134:0
  133 | app._unparsable_cell(
  134 |     r"""
      |     ^
  135 |     import sys as
 
 critical[unparsable-cells]: Notebook contains unparsable code
- --> tests/_lint/test_files/mixed_issues.py:154:0
+ --> tests/_lint/test_files/mixed_issues.py:155:0
  154 | app._unparsable_cell(
  155 |     r"""
      |     ^
  156 |     for i in
 
 critical[multiple-definitions]: Variable 'Bar' is defined in multiple cells
- --> tests/_lint/test_files/mixed_issues.py:104:1
+ --> tests/_lint/test_files/mixed_issues.py:105:1
  104 | def _():
  105 |     class Bar:
      |     ^
@@ -68,7 +68,7 @@ critical[multiple-definitions]: Variable 'Bar' is defined in multiple cells
 hint: Variables must be unique across cells. Alternatively, they can be private with an underscore prefix (i.e. `_Bar`.)
 
 critical[multiple-definitions]: Variable 'a' is defined in multiple cells
- --> tests/_lint/test_files/mixed_issues.py:22:1
+ --> tests/_lint/test_files/mixed_issues.py:23:1
   22 | def _():
   23 |     a = 1
      |     ^
@@ -86,7 +86,7 @@ critical[multiple-definitions]: Variable 'a' is defined in multiple cells
 hint: Variables must be unique across cells. Alternatively, they can be private with an underscore prefix (i.e. `_a`.)
 
 critical[multiple-definitions]: Variable 'b' is defined in multiple cells
- --> tests/_lint/test_files/mixed_issues.py:57:1
+ --> tests/_lint/test_files/mixed_issues.py:58:1
   57 | def _():
   58 |     b = 1
      |     ^
@@ -99,7 +99,7 @@ critical[multiple-definitions]: Variable 'b' is defined in multiple cells
 hint: Variables must be unique across cells. Alternatively, they can be private with an underscore prefix (i.e. `_b`.)
 
 critical[multiple-definitions]: Variable 'c' is defined in multiple cells
- --> tests/_lint/test_files/mixed_issues.py:58:1
+ --> tests/_lint/test_files/mixed_issues.py:59:1
   58 |     b = 1
   59 |     c = 1
      |     ^
@@ -112,7 +112,7 @@ critical[multiple-definitions]: Variable 'c' is defined in multiple cells
 hint: Variables must be unique across cells. Alternatively, they can be private with an underscore prefix (i.e. `_c`.)
 
 critical[multiple-definitions]: Variable 'foo' is defined in multiple cells
- --> tests/_lint/test_files/mixed_issues.py:80:1
+ --> tests/_lint/test_files/mixed_issues.py:81:1
   80 | def _():
   81 |     def foo():
      |     ^
@@ -125,7 +125,7 @@ critical[multiple-definitions]: Variable 'foo' is defined in multiple cells
 hint: Variables must be unique across cells. Alternatively, they can be private with an underscore prefix (i.e. `_foo`.)
 
 critical[multiple-definitions]: Variable 'os' is defined in multiple cells
- --> tests/_lint/test_files/mixed_issues.py:128:1
+ --> tests/_lint/test_files/mixed_issues.py:129:1
  128 | def _():
  129 |     import os
      |     ^
@@ -138,7 +138,7 @@ critical[multiple-definitions]: Variable 'os' is defined in multiple cells
 hint: Variables must be unique across cells. Alternatively, they can be private with an underscore prefix (i.e. `_os`.)
 
 critical[cycle-dependencies]: Cell is part of a circular dependency
- --> tests/_lint/test_files/mixed_issues.py:149:1
+ --> tests/_lint/test_files/mixed_issues.py:150:1
  149 | def _():
  150 |     d = e + 1
      |     ^
@@ -150,7 +150,7 @@ critical[cycle-dependencies]: Cell is part of a circular dependency
  165 |     return e,
 
 warning[empty-cells]: Empty cell can be removed (contains only whitespace, comments, or pass)
- --> tests/_lint/test_files/mixed_issues.py:15:0
+ --> tests/_lint/test_files/mixed_issues.py:16:0
   15 | @app.cell
   16 | def _():
      |     ^
