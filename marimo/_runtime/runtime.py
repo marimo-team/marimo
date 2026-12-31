@@ -780,9 +780,7 @@ class Kernel:
                 if notebook_directory not in sys.path:
                     sys.path.insert(0, notebook_directory)
             except Exception as e:
-                LOGGER.warning(
-                    "Failed to add directory to path (error %e)", str(e)
-                )
+                LOGGER.warning("Failed to add directory to path (error %s)", e)
         elif "" not in sys.path:
             # an empty string represents ...
             #   the current directory, when using

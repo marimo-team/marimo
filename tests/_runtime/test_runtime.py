@@ -1718,6 +1718,25 @@ except NameError:
             if str(tmp_path) in sys.path:
                 sys.path.remove(str(tmp_path))
 
+    def test_sys_path_failure_is_logged(self, tmp_path: pathlib.Path) -> None:
+        filename = str(tmp_path / "notebook.py")
+        with (
+            patch(
+                "marimo._runtime.runtime.normalize_path",
+                side_effect=OSError("boom"),
+            ),
+            patch("marimo._runtime.runtime.LOGGER.warning") as warning,
+            mocked_kernel_session(
+                app_metadata=default_app_metadata(filename=filename),
+            ),
+        ):
+            pass
+
+        (message, *args) = warning.call_args_list[0].args
+        assert message % tuple(args) == (
+            "Failed to add directory to path (error boom)"
+        )
+
     def test_sys_argv_updated(self, tmp_path: pathlib.Path) -> None:
         old_argv = sys.argv
         filename = str(tmp_path / "notebook.py")
