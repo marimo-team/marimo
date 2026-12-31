@@ -11,6 +11,18 @@ from tokenize import TokenError
 
 _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 
+# Token type values for f-strings (Python 3.12+) and t-strings (Python 3.14+)
+_TEMPLATE_START_TOKENS: frozenset[int] = frozenset(
+    tok
+    for name in ("FSTRING_START", "TSTRING_START")
+    if isinstance(tok := getattr(tokenize, name, None), int)
+)
+_TEMPLATE_END_TOKENS: frozenset[int] = frozenset(
+    tok
+    for name in ("FSTRING_END", "TSTRING_END")
+    if isinstance(tok := getattr(tokenize, name, None), int)
+)
+
 
 def split_source_lines(text: str, keepends: bool = False) -> list[str]:
     r"""Split source into lines the way `ast`/`tokenize` count them.
@@ -48,18 +60,15 @@ def _get_protected_lines(
 ) -> list[bool]:
     """Return a bool list marking lines inside multiline string literals.
 
-    Handles both regular triple-quoted strings (STRING token) and f-strings
-    (FSTRING_START/FSTRING_MIDDLE/FSTRING_END tokens in Python 3.12+).
+    Handles regular triple-quoted strings (STRING token), f-strings
+    (FSTRING_START/FSTRING_MIDDLE/FSTRING_END tokens in Python 3.12+), and
+    t-strings (TSTRING_START/TSTRING_MIDDLE/TSTRING_END tokens in Python 3.14+).
     """
     lines = split_source_lines(code)
     n = len(lines)
     protected = [False] * n
 
-    # Token type values for f-string tokens (Python 3.12+)
-    FSTRING_START = getattr(tokenize, "FSTRING_START", None)
-    FSTRING_END = getattr(tokenize, "FSTRING_END", None)
-
-    fstring_start_line: int | None = None
+    template_start_lines: list[int] = []
 
     for tok_type, tok_string, tok_start, tok_end, _ in tokens:
         # Regular triple-quoted strings: single STRING token spanning lines
@@ -70,17 +79,17 @@ def _get_protected_lines(
                 if i < n:
                     protected[i] = True
 
-        # Python 3.12+ f-strings: track FSTRING_START to FSTRING_END span
-        elif FSTRING_START and tok_type == FSTRING_START:
-            fstring_start_line = tok_start[0] - 1
+        # Python 3.12+ f-strings and 3.14+ t-strings: track nested spans
+        elif tok_type in _TEMPLATE_START_TOKENS:
+            template_start_lines.append(tok_start[0] - 1)
 
-        elif FSTRING_END and tok_type == FSTRING_END:
-            if fstring_start_line is not None:
+        elif tok_type in _TEMPLATE_END_TOKENS:
+            if template_start_lines:
+                start_line = template_start_lines.pop()
                 end_line = tok_end[0] - 1
-                for i in range(fstring_start_line + 1, end_line + 1):
+                for i in range(start_line + 1, end_line + 1):
                     if i < n:
                         protected[i] = True
-                fstring_start_line = None
 
     return protected
 
