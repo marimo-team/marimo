@@ -57,9 +57,12 @@ def convert_from_ir_to_script(ir: NotebookSerialization) -> str:
         )
 
     header = _header_for_script(ir)
+    # Like `app.run()`, skip disabled cells and their descendants.
+    disabled = graph.disabled_cells()
     codes: list[str] = [
         "# %%\n" + graph.cells[cid].code
         for cid in topological_sort(graph, graph.cells.keys())
+        if cid not in disabled
     ]
     return f'{header}\n__generated_with = "{__version__}"\n\n' + "\n\n".join(
         codes
