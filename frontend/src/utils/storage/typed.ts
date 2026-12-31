@@ -2,7 +2,7 @@
 
 import type { ZodType } from "zod";
 import { filenameAtom } from "@/core/saving/file-state";
-import { store } from "@/core/state/jotai";
+import { type JotaiStore, store } from "@/core/state/jotai";
 import { Logger } from "../Logger";
 import { availableStorage } from "./storage";
 
@@ -41,7 +41,7 @@ export class TypedLocalStorage<T> implements ITypedStorage<T> {
 
 export class ZodLocalStorage<T> implements ITypedStorage<T> {
   private schema: ZodType<T>;
-  private getDefaultValue: () => T;
+  protected getDefaultValue: () => T;
   private storage: Storage;
 
   public constructor(
@@ -79,6 +79,32 @@ export class ZodLocalStorage<T> implements ITypedStorage<T> {
   public remove(key: string) {
     this.storage.removeItem(key);
   }
+
+  protected has(key: string): boolean {
+    return this.storage.getItem(key) !== null;
+  }
+}
+
+export interface NotebookScopedLocalStorageOptions {
+  /**
+   * Jotai store used to read and subscribe to `filenameAtom`.
+   * Defaults to the global store; pass `null` to skip subscribing when
+   * callers pass explicit filenames via `*ForFilename` methods.
+   */
+  store?: JotaiStore | null;
+  /**
+   * When true, reads return the default value and writes/removals are no-ops
+   * while the filename is `null` (unnamed notebook).
+   */
+  requireFilename?: boolean;
+  /**
+   * Optional callback invoked after `filenameAtom` changes and any rename
+   * migration has completed.
+   */
+  onFilenameChange?: (
+    newFilename: string | null,
+    previousFilename: string | null,
+  ) => void;
 }
 
 /**
@@ -88,36 +114,83 @@ export class ZodLocalStorage<T> implements ITypedStorage<T> {
 export class NotebookScopedLocalStorage<T> extends ZodLocalStorage<T> {
   private filename: string | null;
   private unsubscribeFromFilename: (() => void) | null;
+  private requireFilename: boolean;
+  private onFilenameChange?: (
+    newFilename: string | null,
+    previousFilename: string | null,
+  ) => void;
 
   public constructor(
     key: string,
     schema: ZodType<T>,
     getDefaultValue: () => T,
+    options?: NotebookScopedLocalStorageOptions,
   ) {
-    const filename = store.get(filenameAtom);
+    const targetStore = options?.store === undefined ? store : options.store;
+    const filename = targetStore ? targetStore.get(filenameAtom) : null;
     super(schema, getDefaultValue);
     this.filename = filename;
+    this.requireFilename = options?.requireFilename ?? false;
+    this.onFilenameChange = options?.onFilenameChange;
 
-    try {
-      this.unsubscribeFromFilename = store.sub(filenameAtom, () => {
-        const newFilename = store.get(filenameAtom);
-        this.handleFilenameChange(key, newFilename);
-      });
-    } catch {
+    if (targetStore) {
+      try {
+        this.unsubscribeFromFilename = targetStore.sub(filenameAtom, () => {
+          const newFilename = targetStore.get(filenameAtom);
+          this.handleFilenameChange(key, newFilename);
+        });
+      } catch {
+        this.unsubscribeFromFilename = null;
+      }
+    } else {
       this.unsubscribeFromFilename = null;
     }
   }
 
+  private resolveScopedKey(
+    key: string,
+    filename: string | null,
+  ): string | null {
+    if (this.requireFilename && !filename) {
+      return null;
+    }
+    return this.createScopedKey(key, filename);
+  }
+
+  public getForFilename(key: string, filename: string | null): T {
+    const scopedKey = this.resolveScopedKey(key, filename);
+    if (scopedKey === null) {
+      return this.getDefaultValue();
+    }
+    return super.get(scopedKey);
+  }
+
+  public setForFilename(key: string, filename: string | null, value: T): void {
+    const scopedKey = this.resolveScopedKey(key, filename);
+    if (scopedKey === null) {
+      return;
+    }
+    super.set(scopedKey, value);
+  }
+
+  public removeForFilename(key: string, filename: string | null): void {
+    const scopedKey = this.resolveScopedKey(key, filename);
+    if (scopedKey === null) {
+      return;
+    }
+    super.remove(scopedKey);
+  }
+
   public override get(key: string) {
-    return super.get(this.createScopedKey(key, this.filename));
+    return this.getForFilename(key, this.filename);
   }
 
   public override set(key: string, value: T) {
-    super.set(this.createScopedKey(key, this.filename), value);
+    this.setForFilename(key, this.filename, value);
   }
 
   public override remove(key: string) {
-    super.remove(this.createScopedKey(key, this.filename));
+    this.removeForFilename(key, this.filename);
   }
 
   /**
@@ -128,14 +201,40 @@ export class NotebookScopedLocalStorage<T> extends ZodLocalStorage<T> {
   }
 
   private handleFilenameChange(key: string, newFilename: string | null) {
-    if (newFilename && newFilename !== this.filename) {
-      const currentValue = this.get(key);
-      this.remove(key);
-
-      // update filename before setting the value
-      this.filename = newFilename;
-      this.set(key, currentValue);
+    const previousFilename = this.filename;
+    if (newFilename === previousFilename) {
+      return;
     }
+
+    if (!this.requireFilename) {
+      if (newFilename) {
+        const currentValue = this.get(key);
+        this.remove(key);
+
+        // update filename before setting the value
+        this.filename = newFilename;
+        this.set(key, currentValue);
+      }
+      this.onFilenameChange?.(newFilename, previousFilename);
+      return;
+    }
+
+    if (previousFilename !== null && newFilename !== null) {
+      const previousKey = this.resolveScopedKey(key, previousFilename);
+      const hasStoredValue = previousKey !== null && this.has(previousKey);
+      const currentValue = hasStoredValue ? this.get(key) : undefined;
+      this.remove(key);
+      this.filename = newFilename;
+      if (hasStoredValue && currentValue !== undefined) {
+        this.set(key, currentValue);
+      } else {
+        this.remove(key);
+      }
+    } else {
+      this.filename = newFilename;
+    }
+
+    this.onFilenameChange?.(newFilename, previousFilename);
   }
 
   // Used in testing. Can also call in cleanup functions

@@ -25,7 +25,12 @@ import { splitEditor } from "../codemirror/language/utils";
 import type { SerializedEditorState } from "../codemirror/types";
 import { canCollapseOutline } from "../dom/outline";
 import type { CellConfig } from "../network/types";
+import { filenameAtom } from "../saving/file-state";
 import { type JotaiStore, store } from "../state/jotai";
+import {
+  clearCollapsedHeadings,
+  updateCollapsedHeadingsStorage,
+} from "./collapsed-headings";
 import {
   addColumnAtom,
   addColumnBreakpointAtom,
@@ -160,7 +165,7 @@ export const createCellAtom = atom(
       // The new cell has no heading, so every section that runs past the
       // cell before it holds it too. Those open, so the cell is on the page.
       const hiding = follows === undefined ? [] : foldsAfter(layout, follows);
-      unfoldSections(set, hiding);
+      unfoldSections(get, set, hiding);
       focusWhenMounted(set, id);
       // Hidden code stays showing until the cell is blurred for the first time.
       if (config.hide_code) {
@@ -393,10 +398,15 @@ export const focusBottomCellAtom = atom(null, (get): void => {
 // A folded header hides the cells of its section. Which headers are folded is
 // editor state; the section each one hides derives from the outlines.
 
-function unfoldSections(set: Setter, headers: readonly CellId[]): void {
+function unfoldSections(
+  get: Getter,
+  set: Setter,
+  headers: readonly CellId[],
+): void {
   if (headers.length === 0) {
     return;
   }
+  updateCollapsedHeadingsStorage(get, { remove: headers });
   set(collapsedAtom, (collapsed) => {
     const next = new Set(collapsed);
     for (const header of headers) {
@@ -414,6 +424,7 @@ export const collapseCellAtom = atom(
       return;
     }
     set(collapsedAtom, (collapsed) => new Set([...collapsed, cellId]));
+    updateCollapsedHeadingsStorage(get, { add: [cellId] });
     focusWhenMounted(set, cellId);
   },
 );
@@ -421,34 +432,32 @@ export const collapseCellAtom = atom(
 /** Unfold the section under `cellId`. */
 export const expandCellAtom = atom(
   null,
-  (_get, set, { cellId }: { cellId: CellId }): void => {
-    unfoldSections(set, [cellId]);
+  (get, set, { cellId }: { cellId: CellId }): void => {
+    unfoldSections(get, set, [cellId]);
     focusWhenMounted(set, cellId);
   },
 );
 
 /** Fold every section in the notebook. */
 export const collapseAllCellsAtom = atom(null, (get, set): void => {
-  set(
-    collapsedAtom,
-    new Set(
-      get(notebookAtom).cellIds.filter((id) =>
-        canCollapseOutline(get(cellOutlineAtom(id))),
-      ),
-    ),
+  const collapsible = get(notebookAtom).cellIds.filter((id) =>
+    canCollapseOutline(get(cellOutlineAtom(id))),
   );
+  set(collapsedAtom, new Set(collapsible));
+  updateCollapsedHeadingsStorage(get, { add: collapsible });
 });
 
 /** Unfold every section. */
-export const expandAllCellsAtom = atom(null, (_get, set): void => {
+export const expandAllCellsAtom = atom(null, (get, set): void => {
   set(collapsedAtom, new Set());
+  clearCollapsedHeadings(get(filenameAtom));
 });
 
 /** Unfold whatever hides `cellId`, so it is on the page. */
 export const showCellIfHiddenAtom = atom(
   null,
   (get, set, { cellId }: { cellId: CellId }): void => {
-    unfoldSections(set, foldsHiding(get(layoutAtom), cellId));
+    unfoldSections(get, set, foldsHiding(get(layoutAtom), cellId));
   },
 );
 
@@ -554,6 +563,13 @@ export const deleteCellsAtom = atom(
       ids.slice(0, at).findLast((id) => !gone.has(id)) ??
       ids.slice(at + 1).find((id) => !gone.has(id)) ??
       null;
+
+    const collapsedDeleted = [...gone].filter((id) =>
+      get(collapsedAtom).has(id),
+    );
+    if (collapsedDeleted.length > 0) {
+      unfoldSections(get, set, collapsedDeleted);
+    }
 
     const columns = resolveColumns(document);
     set(modelOf(get).editAtom, (tx) => {
