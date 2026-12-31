@@ -7,6 +7,7 @@ import {
   activeRunHistoryAtom,
   followRunHistory,
 } from "@/components/tracing/run-history-store";
+import { UI_ELEMENT_REGISTRY } from "../dom/uiregistry";
 import { consoleObservers } from "../cells/execution-console";
 import { useReducerActions } from "../cells/cells";
 import { useStore } from "jotai";
@@ -16,6 +17,7 @@ import type {
   NotificationMessage,
   NotificationPayload,
 } from "../kernel/messages";
+import { activeModelDraftsAtom, createModelDrafts } from "@/core/notebook";
 import {
   createNotebookReplica,
   createReplicaFrame,
@@ -74,11 +76,40 @@ export function useNotebookReplica(options: Options): NotebookReplica {
     const { signal } = lifetime;
     const frame = createReplicaFrame(store, replica, { signal });
     store.set(activeRunHistoryAtom, followRunHistory(store, replica, signal));
+    store.set(
+      activeModelDraftsAtom,
+      createModelDrafts({ store, replica, frame, signal }),
+    );
     store.set(activeNotebookFrameAtom, frame);
     store.set(activeNotebookReplicaAtom, replica);
     const disconnect = replica.connect(backend, {
       ...consoleObservers({ addLogs, startCellConsole }, onExecution),
       // The host validates the envelope, not the native notification contents.
+      onModelEvent(event) {
+        if (event.event === "model.posted") {
+          const { id, content } = event.data.message;
+          // The replica has applied the edit even if React has not rendered it.
+          const model = store.get(replica.modelsAtom).get(id);
+          if (model && Object.hasOwn(model.state, "value")) {
+            UI_ELEMENT_REGISTRY.confirmCloneEdit(
+              content,
+              id,
+              model.state.value,
+            );
+          }
+        } else {
+          // Confirmations are transient and cannot be replayed by a fresh snapshot.
+          if (event.event === "model.removed") {
+            UI_ELEMENT_REGISTRY.discardCloneEdits(event.data.id);
+          } else if (
+            event.event === "reset" ||
+            event.event === "notebook.removed" ||
+            event.event === "ready"
+          ) {
+            UI_ELEMENT_REGISTRY.discardCloneEdits();
+          }
+        }
+      },
       onNotification: (notification) => {
         const data = notification as NotificationMessage;
         onNotification({ data });
@@ -90,6 +121,7 @@ export function useNotebookReplica(options: Options): NotebookReplica {
       if (store.get(activeNotebookFrameAtom) === frame) {
         store.set(activeNotebookFrameAtom, null);
         store.set(activeRunHistoryAtom, null);
+        store.set(activeModelDraftsAtom, null);
       }
       if (store.get(activeNotebookReplicaAtom) === replica) {
         store.set(activeNotebookReplicaAtom, null);

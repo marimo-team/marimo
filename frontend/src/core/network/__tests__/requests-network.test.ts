@@ -2,7 +2,9 @@
 
 /* oxlint-disable typescript/no-explicit-any */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { uiElementId } from "@/__tests__/branded";
+import { UI_ELEMENT_REGISTRY } from "@/core/dom/uiregistry";
 import * as apiModule from "../api";
 import { createNetworkRequests } from "../requests-network";
 
@@ -61,6 +63,37 @@ describe("createNetworkRequests", () => {
   });
 
   describe("special behavior", () => {
+    it("restores the latest confirmed clone value when the request fails", async () => {
+      const id = uiElementId("clone-request");
+      const wrapper = document.createElement("marimo-ui-element");
+      wrapper.dataset.modelClone = "true";
+      const input = document.createElement("div");
+      wrapper.append(input);
+      const registry = UI_ELEMENT_REGISTRY;
+      registry.set(id, 1);
+      onTestFinished(() => {
+        registry.entries.delete(id);
+      });
+      const requests = createNetworkRequests();
+      const edit = (value: number) => {
+        registry.broadcastValueUpdate(input, id, value);
+        mockClient.POST.mockRejectedValueOnce(new Error("disconnected"));
+        return requests.sendComponentValues({
+          objectIds: [id],
+          values: [value],
+        });
+      };
+      const first = edit(2);
+      registry.broadcastValueUpdate(input, id, 3);
+      await expect(first).rejects.toThrow("disconnected");
+      expect(registry.lookupValue(id)).toBe(3);
+      const last = edit(4);
+      registry.syncModelValue(id, 5);
+      await expect(last).rejects.toThrow("disconnected");
+      expect(registry.pendingCloneEdit(id)).toBeUndefined();
+      expect(registry.lookupValue(id)).toBe(5);
+    });
+
     it("exportAsHTML should set assetUrl in dev/test mode", async () => {
       const originalEnv = process.env.NODE_ENV;
       process.env.NODE_ENV = "development";

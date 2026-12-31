@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import TYPE_CHECKING
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import msgspec
 from starlette.authentication import requires
@@ -122,7 +122,16 @@ async def set_ui_element_values(
     """
     app_state = AppState(request)
     body = await parse_request(request, cls=UpdateUIElementValuesRequest)
+    edits = {}
+    if len(body.object_ids) == 1 and (
+        edit := request.headers.get("Marimo-Clone-Edit")
+    ):
+        try:
+            edits[body.object_ids[0]] = str(UUID(edit))
+        except ValueError:
+            pass
     command = UpdateUIElementCommand(
+        clone_edits=edits,
         object_ids=body.object_ids,
         values=body.values,
         token=str(uuid4()),

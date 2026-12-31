@@ -1,5 +1,6 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { UI_ELEMENT_REGISTRY } from "../dom/uiregistry";
 import { saveConfiguration } from "../config/configuration";
 import { once } from "@/utils/once";
 import { getRuntimeManager } from "../runtime/config";
@@ -48,13 +49,26 @@ export function createNetworkRequests(): EditRequests & RunRequests {
   };
 
   return {
-    sendComponentValues: (request) => {
-      return getClient()
-        .POST("/api/kernel/set_ui_element_value", {
-          body: request,
-          params: getParams(),
-        })
-        .then(handleResponseReturnNull);
+    sendComponentValues: async (request) => {
+      const edit =
+        request.objectIds.length === 1 &&
+        UI_ELEMENT_REGISTRY.pendingCloneEdit(request.objectIds[0]);
+      try {
+        const response = await getClient().POST(
+          "/api/kernel/set_ui_element_value",
+          {
+            ...(edit && { headers: { "Marimo-Clone-Edit": edit } }),
+            body: request,
+            params: getParams(),
+          },
+        );
+        return await handleResponseReturnNull(response);
+      } catch (error) {
+        if (edit) {
+          UI_ELEMENT_REGISTRY.rejectCloneEdit(request.objectIds[0], edit);
+        }
+        throw error;
+      }
     },
     sendModelValue: (request) => {
       return getClient()

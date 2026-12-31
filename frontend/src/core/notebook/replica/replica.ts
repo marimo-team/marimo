@@ -16,6 +16,8 @@ import type {
   ConfigurationOutput,
   ExecutionOutput as HostExecution,
   Output as HostOutput,
+  ModelId,
+  ModelPost,
   NotebookOutput,
   Runtime,
 } from "@marimo-team/client/protocol";
@@ -39,6 +41,7 @@ import {
   resumeResults,
 } from "./resources/executions";
 import type { Results } from "./resources/results";
+import { models, type Models } from "./resources/models";
 import { runtime } from "./resources/runtime";
 
 /**
@@ -58,6 +61,7 @@ export const EDITOR_EVENT_KINDS = [
   "input",
   "output",
   "variable",
+  "model",
   "analysis",
   "marimo.breakpoints",
   "marimo.configuration",
@@ -65,6 +69,20 @@ export const EDITOR_EVENT_KINDS = [
 ] as const;
 
 type EditorEvent = NotebookStreamEvent<(typeof EDITOR_EVENT_KINDS)[number]>;
+
+export type ModelEvent = Extract<
+  EditorEvent,
+  {
+    event:
+      | "model"
+      | "model.patched"
+      | "model.posted"
+      | "model.removed"
+      | "ready"
+      | "reset"
+      | "notebook.removed";
+  }
+>;
 
 /** A native marimo notification, passed through without interpretation. */
 const MarimoMessage = z.object({ marimo: z.unknown() });
@@ -129,6 +147,12 @@ export interface NotebookReplica {
   /** Breakpoints requested for the notebook. */
   readonly breakpointsAtom: Atom<BreakpointsOutput | null>;
   readonly configurationAtom: Atom<ConfigurationOutput | null>;
+  /** Confirmed widget state. A reset discards it before the next snapshot. */
+  readonly modelsAtom: Atom<Models>;
+  subscribeModelMessages(
+    id: ModelId,
+    listener: (message: ModelPost) => void,
+  ): () => void;
   /** Live attachments, empty until the stream is ready or while disconnected. */
   readonly attachmentsAtom: Atom<readonly Attachment[]>;
   /** The notebook's runtime, null while it has none or the stream is not ready. */
@@ -158,6 +182,8 @@ export interface NotebookReplica {
     options: {
       /** Handle a native marimo notification. Its payload has not been validated. */
       onNotification: (notification: unknown) => void;
+      /** Observe model changes in order, after the replica updates. */
+      onModelEvent?: (event: ModelEvent) => void;
       /** Observe an item for live logs and virtual files in an export. */
       onItem?: (record: HostExecution, item: Item, live: boolean) => void;
       /** Observe restored executions and live status changes for execution history. */
@@ -218,6 +244,7 @@ export function createNotebookReplica(
     attachments,
     breakpoints,
     configuration,
+    models,
     runtime,
     executions,
   });
@@ -270,6 +297,7 @@ export function createNotebookReplica(
   const executionsAtom = atom((get) => get(shownAtom).resources.executions);
   const resultsAtom = atom((get) => get(executionsAtom).results);
   const backendAtom = atom<NotebookBackend | null>(null);
+  const listeners = new Map<ModelId, Set<(message: ModelPost) => void>>();
   /** The connection this replica follows. Connecting again ends it. */
   let current: { end(): void; reconnect(): Promise<void> } | undefined;
 
@@ -346,6 +374,18 @@ export function createNotebookReplica(
     attachmentsAtom,
     breakpointsAtom: atom((get) => get(shownAtom).resources.breakpoints),
     configurationAtom: atom((get) => get(shownAtom).resources.configuration),
+    modelsAtom: atom((get) => get(streamAtom).resources.models),
+    subscribeModelMessages(id, listener) {
+      const views = listeners.get(id) ?? new Set();
+      views.add(listener);
+      listeners.set(id, views);
+      return () => {
+        views.delete(listener);
+        if (views.size === 0) {
+          listeners.delete(id);
+        }
+      };
+    },
     runtimeAtom,
     executionsAtom,
     resultsAtom,
@@ -357,6 +397,7 @@ export function createNotebookReplica(
     connected: NotebookBackend,
     {
       onNotification,
+      onModelEvent,
       onExecution,
       onItem,
       onOutput,
@@ -473,6 +514,22 @@ export function createNotebookReplica(
       }
       const after = store.get(streamAtom);
       if (
+        event.event === "reset" ||
+        event.event === "notebook.removed" ||
+        (event.event === "ready" && before.phase === "snapshot") ||
+        (after.phase !== "snapshot" &&
+          (event.event === "model" ||
+            event.event === "model.patched" ||
+            event.event === "model.posted" ||
+            event.event === "model.removed"))
+      ) {
+        try {
+          onModelEvent?.(event);
+        } catch (error) {
+          Logger.error("Failed to update widget model", error);
+        }
+      }
+      if (
         event.event === "ready" &&
         before.resources.executions.pendingItems?.size
       ) {
@@ -519,6 +576,20 @@ export function createNotebookReplica(
       }
       const executions = after.resources.executions.executions;
       switch (event.event) {
+        case "model.posted": {
+          const { message } = event.data;
+          const views = listeners.get(message.id);
+          if (views && after.resources.models.has(message.id)) {
+            for (const listener of views) {
+              try {
+                listener(message);
+              } catch (error) {
+                Logger.error("Failed to deliver widget message", error);
+              }
+            }
+          }
+          return;
+        }
         case "execution": {
           const record = event.data.execution;
           const changed = previous?.record.state.status !== record.state.status;

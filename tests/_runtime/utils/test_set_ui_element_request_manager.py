@@ -19,6 +19,19 @@ from marimo._runtime.utils.set_ui_element_request_manager import (
 )
 
 
+def test_merge_preserves_each_latest_clone_edit() -> None:
+    (merged,) = merge_batchable_commands(
+        [
+            UpdateUIElementCommand(
+                object_ids=[key], values=[index], clone_edits={key: str(index)}
+            )
+            for index, key in enumerate(["a", "b", "a"])
+        ]
+    )
+    assert isinstance(merged, UpdateUIElementCommand)
+    assert merged.clone_edits == {"a": "2", "b": "1"}
+
+
 def test_process_request_dedupes_by_token() -> None:
     """Test that duplicate tokens are properly deduplicated."""
     q: queue.Queue[BatchableCommand] = queue.Queue()
