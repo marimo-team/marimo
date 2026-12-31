@@ -41,11 +41,11 @@ jobs:
               errors.push("Add a Summary section describing the problem and your changes.");
             }
 
-            // The template accepts merged PRs in any marimo repository.
+            // The workflow token cannot see PRs in private repositories.
             if (!sections.get("first time contributor introduction")) {
               try {
                 const { data } = await github.rest.search.issuesAndPullRequests({
-                  q: `org:${context.repo.owner} is:pr is:merged author:${pr.user.login}`,
+                  q: `org:${context.repo.owner} is:public is:pr is:merged author:${pr.user.login}`,
                   per_page: 1,
                 });
                 if (data.incomplete_results) {
