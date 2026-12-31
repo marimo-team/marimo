@@ -38,9 +38,14 @@ def _to_numeric(values: ArrayLike) -> NDArray[Any]:
     import numpy as np
 
     arr = np.asarray(values)
-    if arr.dtype.kind in "biuf":
-        return arr
-    if arr.dtype.kind == "O":
+    # Numbers, and `timedelta64`, which is plotted as a plain count.
+    if arr.dtype.kind in "biufm":
+        return arr.astype(float, copy=False)
+    # `np.datetime64` objects also cast to float, but to a count of their own
+    # unit, so leave them to `date2num`.
+    if arr.dtype.kind == "O" and not any(
+        isinstance(value, np.datetime64) for value in arr.flat
+    ):
         try:
             return arr.astype(float)
         except (TypeError, ValueError):
