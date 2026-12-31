@@ -74,8 +74,9 @@ Usage: main pair [OPTIONS] COMMAND [ARGS]...
   Workflow:
     Start a notebook if needed:
       marimo edit <notebook.py>
-    Execute in the selected notebook:
-      marimo pair execute --notebook <ID> --code 'print("hello")'
+    Run help(cm) first in each notebook. It documents code mode and lists the
+    capabilities that installed packages provide for agents:
+      marimo pair execute --notebook <ID> --code 'import marimo._code_mode as cm; help(cm)'
     For multiline Python, use --file <PATH>, or --file - for stdin:
       marimo pair execute --notebook <ID> --file - <<'PY'
       import marimo._code_mode as cm
@@ -129,8 +130,6 @@ Usage: main pair [OPTIONS] COMMAND [ARGS]...
     ctx.run_cell(cid)
     ctx.delete_cell(cid)
     ctx.packages.add("pandas>=2")  # queued, installs on exit
-    If a cm call fails, run help(cm):
-      marimo pair execute --notebook <ID> --code 'import marimo._code_mode as cm; help(cm)'
 
 Options:
   -h, --help  Show this message and exit.
