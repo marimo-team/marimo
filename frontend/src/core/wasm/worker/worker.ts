@@ -350,10 +350,11 @@ const requestHandler = createRPCRequestHandler({
         `);
     }
 
-    // Script export also parses Markdown frontmatter when present.
+    // Source serializers may parse Markdown frontmatter or headers.
     if (
       functionName === "export_markdown" ||
-      functionName === "export_script"
+      functionName === "export_script" ||
+      functionName === "export_notebook_source"
     ) {
       await self.pyodide.runPythonAsync(`
         import micropip

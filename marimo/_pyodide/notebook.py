@@ -56,6 +56,7 @@ from marimo._runtime.layout.layout import (
     LayoutConfig,
     layout_config_to_data_uri,
 )
+from marimo._schemas.export import ExportedFile
 from marimo._server.extensions.configuration import (
     _generated as configuration_api,
 )
@@ -71,6 +72,7 @@ from marimo._server.host.translate import (
     variable_messages,
 )
 from marimo._session.model import SessionMode
+from marimo._session.notebook.serializer import PythonNotebookSerializer
 from marimo._session.notebook.writer import NotebookWriter, cells_to_ir
 from marimo._types.ids import CellId_t
 from marimo._version import __version__
@@ -85,6 +87,7 @@ if TYPE_CHECKING:
     from marimo._pyodide.pyodide_session import PyodideSession
     from marimo._runtime.commands import CommandMessage
     from marimo._runtime.runner.scheduler import Scheduler
+    from marimo._schemas.serialization import NotebookSerializationV1
 
 LOGGER = _loggers.marimo_logger()
 
@@ -714,6 +717,27 @@ class PyodideNotebook:
     ) -> None:
         self._persist = persist
 
+    def _source_ir(self, document: Document) -> NotebookSerializationV1:
+        return cells_to_ir(
+            (documents.to_notebook_cell(cell) for cell in document),
+            document.app_config,
+            header=self._session.app_manager.app._app._header,
+        )
+
+    async def export_source(self, notebook_id: str) -> ExportedFile:
+        notebook = await self.host.notebook(notebook_id)
+        path = Path(self._session.app_manager.filename or "notebook.py")
+        return ExportedFile(
+            contents=NotebookWriter().write_ir(
+                path,
+                notebook=self._source_ir(notebook.document),
+                persist=False,
+                serialize_as=PythonNotebookSerializer(),
+            ),
+            filename=path.with_suffix(".py").name,
+            media_type="text/x-python; charset=utf-8",
+        )
+
     async def save(
         self,
         notebook_id: str,
@@ -735,14 +759,9 @@ class PyodideNotebook:
             revision = notebook.document
             manager = self._session.app_manager
             path = Path(manager.filename or "notebook.py")
-            ir = cells_to_ir(
-                (documents.to_notebook_cell(cell) for cell in revision),
-                revision.app_config,
-                header=manager.app._app._header,
-            )
             try:
                 contents = NotebookWriter().write_ir(
-                    path, notebook=ir, persist=False
+                    path, notebook=self._source_ir(revision), persist=False
                 )
                 await self._persist(contents, str(path))
             except Exception as e:
