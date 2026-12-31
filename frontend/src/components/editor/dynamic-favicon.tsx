@@ -2,7 +2,7 @@
 
 import { usePrevious } from "@dnd-kit/utilities";
 import { useAtomValue } from "jotai";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { cellErrorCount } from "@/core/cells/cells";
 import { useEventListener } from "@/hooks/useEventListener";
 import successFaviconUrl from "../../assets/circle-check.ico";
@@ -70,13 +70,25 @@ function maybeSendNotification(numErrors: number) {
 export const DynamicFavicon = (props: Props) => {
   const { isRunning } = props;
   const numErrors = useAtomValue(cellErrorCount);
+  const idleHrefRef = useRef<string | null>(null);
+
+  const getIdleHref = (favicon: HTMLLinkElement): string => {
+    if (idleHrefRef.current === null) {
+      idleHrefRef.current = favicon.getAttribute("href") || FAVICON_PATHS.idle;
+    }
+    return idleHrefRef.current;
+  };
 
   useEffect(() => {
     const favicon = getOrCreateFavicon();
+    const idleHref = getIdleHref(favicon);
 
     // No change on startup (autorun enabled or not)
-    // Treat the default marimo favicon as "idle"
-    if (!isRunning && favicon.href.includes("favicon")) {
+    // Treat the page's initial favicon (or default marimo favicon) as "idle"
+    if (
+      !isRunning &&
+      (favicon.getAttribute("href") || FAVICON_PATHS.idle) === idleHref
+    ) {
       return;
     }
 
@@ -89,7 +101,7 @@ export const DynamicFavicon = (props: Props) => {
     }
 
     const timeoutId = setTimeout(() => {
-      favicon.href = FAVICON_PATHS.idle;
+      favicon.href = idleHref;
     }, 3000);
     return () => clearTimeout(timeoutId);
   }, [isRunning, numErrors]);
@@ -106,7 +118,7 @@ export const DynamicFavicon = (props: Props) => {
   useEventListener(window, "focus", () => {
     if (!isRunning) {
       const favicon = getOrCreateFavicon();
-      favicon.href = FAVICON_PATHS.idle;
+      favicon.href = getIdleHref(favicon);
     }
   });
 
