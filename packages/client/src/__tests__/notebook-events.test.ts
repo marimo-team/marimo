@@ -7,6 +7,7 @@ import { z } from "zod";
 import { NotebookClient } from "../notebook/client.ts";
 import { NotebookEvents } from "../notebook/events.ts";
 import type { NotebookStreamEvent } from "../notebook/events.ts";
+import type { NotebookResourceEvent } from "../reducers/notebook.ts";
 import { type NotebookTransport, StreamStopped } from "../transport/frame.ts";
 import { ServerSentEventStream, sse } from "../transport/sse.ts";
 
@@ -219,6 +220,36 @@ describe("NotebookEvents", () => {
     events.close();
     await expect(events.closed).resolves.toBeUndefined();
     expect(events.status).toBe("closed");
+  });
+
+  it("selects full records, patches, messages and removals together for model", async () => {
+    const stream = body();
+    const events = new NotebookEvents(url, {
+      kinds: ["model"],
+      fetch: answering(stream.response).fetch,
+    });
+    const received = collect(events);
+    stream.push(
+      NodeFs.readFileSync(
+        new NodeUrl.URL(
+          "../experimental/model/fixtures/notebook-events.sse",
+          fixtures,
+        ),
+        "utf8",
+      ),
+    );
+    await vi.waitFor(() => expect(events.cursor).toBe("44"));
+    events.close();
+    expect(received.map(({ event }) => event)).toEqual([
+      "model",
+      "ready",
+      "model.patched",
+      "model.posted",
+      "model.removed",
+    ]);
+    expectTypeOf<NotebookResourceEvent<"model">["event"]>().toEqualTypeOf<
+      "model" | "model.patched" | "model.posted" | "model.removed" | "ready"
+    >();
   });
 
   it("narrows events to the requested kinds", () => {

@@ -54,6 +54,19 @@ _RequestId: TypeAlias = Annotated[
 ]
 
 
+_BufferPaths: TypeAlias = Annotated[
+    tuple[
+        Annotated[
+            tuple[str | Annotated[int, Meta(ge=0)], ...], Meta(min_length=1)
+        ],
+        ...,
+    ],
+    Meta(
+        description="Paths from state to binary values. Each starts with a field name. Omit binary object fields and use null for binary array entries. A patch replaces each affected top-level field, including its buffers."
+    ),
+]
+
+
 class Analysis(Struct, frozen=True):
     cells: Annotated[
         dict[str, CellAnalysis],
@@ -158,6 +171,28 @@ class AttachmentRemovedEvent(
     tag="attachment.removed",
 ):
     pass
+
+
+if TYPE_CHECKING:
+    Base64Buffer = NewType("Base64Buffer", str)
+else:
+    Base64Buffer = NewType(
+        "Base64Buffer",
+        Annotated[
+            str,
+            Meta(
+                pattern="^(?:[0-9a-zA-Z+/][0-9a-zA-Z+/][0-9a-zA-Z+/][0-9a-zA-Z+/])*(?:[0-9a-zA-Z+/]{2}==|[0-9a-zA-Z+/]{3}=)?(?![\\s\\S])"
+            ),
+        ],
+    )
+
+
+_Buffers: TypeAlias = Annotated[
+    tuple[Base64Buffer, ...],
+    Meta(
+        description="Base64-encoded bytes, one buffer per path in buffer_paths."
+    ),
+]
 
 
 class CancelledOutcome(Struct, frozen=True, tag_field="kind", tag="cancelled"):
@@ -1101,6 +1136,210 @@ class MethodNotAllowedProblem(
     title: str = "Method not allowed"
 
 
+class Model(Struct, frozen=True):
+    config: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="Configuration that the widget received at construction."
+        ),
+    ]
+    contract: Annotated[
+        str,
+        Meta(
+            description="Name and version of the widget contract, such as marimo.ui.slider.v1.",
+            min_length=1,
+        ),
+    ]
+    id: ModelId
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(description="Current state shared by all views of the widget."),
+    ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
+    version: Annotated[
+        int,
+        Meta(
+            description="Host-assigned version within this model lifetime. Starts at 1 and advances on each replacement or patch.",
+            ge=1,
+        ),
+    ] = 1
+
+
+ModelCallRequest: TypeAlias = Annotated[
+    dict[str, JsonValue],
+    Meta(
+        description="Named arguments for the function registered on this model."
+    ),
+]
+
+
+if TYPE_CHECKING:
+    ModelId = NewType("ModelId", str)
+else:
+    ModelId = NewType(
+        "ModelId",
+        Annotated[
+            str,
+            Meta(
+                description="Opaque path segment within a notebook. Excludes slashes and dot segments.",
+                pattern="^(?!\\.{1,2}$)[^/]+$",
+            ),
+        ],
+    )
+
+
+class ModelMessage(Struct, frozen=True):
+    model: Model
+    request_id: _RequestId | UnsetType = UNSET
+    time: _Time | UnsetType = UNSET
+
+
+class ModelEvent(
+    Envelope[ModelMessage], frozen=True, tag_field="event", tag="model"
+):
+    @property
+    def record(self) -> Model:
+        return self.data.model
+
+
+class ModelPatch(Struct, frozen=True):
+    id: ModelId
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="Changed top-level fields. Each value replaces the previous value, including when it is null."
+        ),
+    ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
+    version: Annotated[
+        int,
+        Meta(
+            description="Version of the model after applying this patch.", ge=1
+        ),
+    ] = 1
+
+
+class ModelPatchedMessage(Struct, frozen=True):
+    patch: ModelPatch
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    request_id: _RequestId | UnsetType = UNSET
+
+
+class ModelPatchedEvent(
+    Envelope[ModelPatchedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.patched",
+):
+    @property
+    def record(self) -> ModelPatch:
+        return self.data.patch
+
+
+class ModelPost(Struct, frozen=True):
+    content: Annotated[
+        JsonValue,
+        Meta(description="Message content defined by the widget contract."),
+    ]
+    id: ModelId
+    buffers: (
+        Annotated[
+            tuple[Base64Buffer, ...],
+            Meta(
+                description="Base64-encoded binary buffers in message order."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelPostedMessage(Struct, frozen=True):
+    message: ModelPost
+    time: Annotated[
+        Timestamp,
+        Meta(
+            description="When the host published this event. Preserved on replay."
+        ),
+    ]
+    request_id: _RequestId | UnsetType = UNSET
+
+
+class ModelPostedEvent(
+    Envelope[ModelPostedMessage],
+    frozen=True,
+    tag_field="event",
+    tag="model.posted",
+):
+    @property
+    def record(self) -> ModelPost:
+        return self.data.message
+
+
+class ModelRemovedEvent(
+    Envelope[RemovedMessage[ModelId]],
+    frozen=True,
+    tag_field="event",
+    tag="model.removed",
+):
+    pass
+
+
+class ModelSendRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    content: Annotated[
+        JsonValue,
+        Meta(description="Message content defined by the widget contract."),
+    ]
+    buffers: (
+        Annotated[
+            tuple[Base64Buffer, ...],
+            Meta(
+                description="Base64-encoded binary buffers in message order."
+            ),
+        ]
+        | UnsetType
+    ) = UNSET
+
+
+class ModelWriteRequest(Struct, frozen=True, forbid_unknown_fields=True):
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(description="Top-level fields to write together."),
+    ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
+
+
+class ModelWriteResponse(Struct, frozen=True):
+    patched: Annotated[
+        bool,
+        Meta(
+            description="Whether the host published a model.patched event for this write."
+        ),
+    ]
+    state: Annotated[
+        dict[str, JsonValue],
+        Meta(
+            description="Confirmed values for all requested fields, including unchanged ones."
+        ),
+    ]
+    version: Annotated[
+        int,
+        Meta(
+            description="Model version at confirmation, even when nothing changed. A replica has caught up when it reaches this version or later.",
+            ge=1,
+        ),
+    ]
+    buffer_paths: _BufferPaths | UnsetType = UNSET
+    buffers: _Buffers | UnsetType = UNSET
+
+
 class NoRuntimeProblem(
     Struct, frozen=True, tag_field="type", tag="urn:marimo:problem:no-runtime"
 ):
@@ -1208,10 +1447,11 @@ ObjectKind: TypeAlias = Annotated[
         "input",
         "variable",
         "analysis",
+        "model",
         "custom",
     ],
     Meta(
-        description="The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, and custom. Custom events describe occurrences rather than object state."
+        description="The kinds a stream carries, and the values `kinds` accepts. The catalog stream carries host, project, notebook, runtime, and attachment. A notebook's stream carries notebook, document, cell, runtime, attachment, run, execution, output, console, input, variable, analysis, model, and custom. Custom events describe occurrences rather than object state."
     ),
 ]
 
@@ -1995,7 +2235,10 @@ Event: TypeAlias = Annotated[
     | InputEvent
     | VariableEvent
     | AnalysisEvent
+    | ModelEvent
     | CustomEvent
+    | ModelPatchedEvent
+    | ModelPostedEvent
     | ProjectRemovedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
@@ -2005,6 +2248,7 @@ Event: TypeAlias = Annotated[
     | ExecutionRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
+    | ModelRemovedEvent
     | ResetEvent
     | ReadyEvent,
     Meta(
@@ -2026,7 +2270,10 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | InputEvent
     | VariableEvent
     | AnalysisEvent
+    | ModelEvent
     | CustomEvent
+    | ModelPatchedEvent
+    | ModelPostedEvent
     | NotebookRemovedEvent
     | CellRemovedEvent
     | RuntimeRemovedEvent
@@ -2035,6 +2282,7 @@ NotebookStreamEvent: TypeAlias = Annotated[
     | ExecutionRemovedEvent
     | ConsoleRemovedEvent
     | VariableRemovedEvent
+    | ModelRemovedEvent
     | ResetEvent
     | ReadyEvent,
     Meta(description="Any event a notebook stream carries."),

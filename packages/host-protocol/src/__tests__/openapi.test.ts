@@ -3,7 +3,10 @@
 import { Schema } from "effect";
 import { type HttpApiClient, HttpApiEndpoint, OpenApi } from "effect/http-api";
 import { expect, expectTypeOf, it } from "vitest";
-import { Host as ExperimentalHost } from "../experimental.ts";
+import {
+  Host as ExperimentalHost,
+  Schemas as ExperimentalSchemas,
+} from "../experimental.ts";
 import analysis from "../experimental/features/analysis.ts";
 import * as Host from "../Host.ts";
 import * as P from "../api/Parameters.ts";
@@ -17,6 +20,27 @@ const { referencePolicy } = Host;
 const stable = OpenApi.fromApi(Host.Api, { referencePolicy });
 const experimental = OpenApi.fromApi(ExperimentalHost.Api, { referencePolicy });
 const schemas = stable.components.schemas;
+
+it("exports a strict Base64 pattern safe for large binary widget values", () => {
+  const source = experimental.components.schemas.Base64Buffer.pattern;
+  if (typeof source !== "string") {
+    throw new Error("Missing Base64 pattern");
+  }
+  const pattern = new RegExp(source);
+  const validate = Schema.is(ExperimentalSchemas.ModelWriteRequest);
+  for (const [buffer, valid] of [
+    ["A".repeat(16 * 1024 * 1024), true],
+    ["AQI=", true],
+    ["AQ==", true],
+    ["AQI", false],
+    ["A=Q=", false],
+    ["AQI!", false],
+    ["AQI=\n", false],
+  ] as const) {
+    expect(pattern.test(buffer)).toBe(valid);
+    expect(validate({ state: {}, buffers: [buffer] })).toBe(valid);
+  }
+});
 
 it("closes request bodies and keeps other objects open", () => {
   const closed = Object.entries(schemas)
@@ -55,6 +79,38 @@ it("defines broadcast emission without closing custom events to future fields", 
   expect(
     experimental.components.schemas.Custom.additionalProperties,
   ).toBeUndefined();
+});
+
+it("exposes model writes only on the experimental API", () => {
+  const path = "/notebooks/{notebook_id}/models/{model_id}";
+  expect(stable.paths).not.toHaveProperty(path);
+  expect(experimental.paths[path]?.patch?.operationId).toBe("model.write");
+  expect(
+    experimental.components.schemas.ModelWriteRequest.additionalProperties,
+  ).toBe(false);
+});
+
+it("exposes private JSON results only on the experimental API", () => {
+  const path = "/notebooks/{notebook_id}/models/{model_id}/calls/{function}";
+  expect(stable.paths).not.toHaveProperty(path);
+  const call = experimental.paths[path]?.post;
+  expect(call?.operationId).toBe("model.call");
+  expect(call?.responses[200]).toMatchObject({
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/JsonValue" },
+      },
+    },
+  });
+});
+
+it("acknowledges model messages without a response body", () => {
+  const path = "/notebooks/{notebook_id}/models/{model_id}/messages";
+  expect(stable.paths).not.toHaveProperty(path);
+  const send = experimental.paths[path]?.post;
+  expect(send?.operationId).toBe("model.send");
+  expect(send?.responses[202]).toBeDefined();
+  expect(send?.responses[202]).not.toHaveProperty("content");
 });
 
 it("puts descriptions beside their schemas and names each problem", () => {
@@ -115,6 +171,17 @@ it("adds experimental features without changing the stable protocol", () => {
   expect(extended.NotebookStreamEvent.anyOf).toContainEqual({
     $ref: "#/components/schemas/AnalysisEvent",
   });
+  expect(schemas).not.toHaveProperty("Model");
+  expect(extended.ObjectKind.enum).toContain("model");
+  expect(extended.ObjectKind.enum).not.toContain("model.patched");
+  expect(extended.NotebookStreamEvent.anyOf).toEqual(
+    expect.arrayContaining([
+      { $ref: "#/components/schemas/ModelEvent" },
+      { $ref: "#/components/schemas/ModelPatchedEvent" },
+      { $ref: "#/components/schemas/ModelPostedEvent" },
+      { $ref: "#/components/schemas/ModelRemovedEvent" },
+    ]),
+  );
 });
 
 it("rejects overlapping object events and ambiguous record adapters", () => {

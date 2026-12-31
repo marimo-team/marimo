@@ -67,18 +67,15 @@ def _context(request: HTTPConnection) -> HostContext:
     return context  # type: ignore[no-any-return]
 
 
-def _response(status: int, body: msgspec.Struct | None) -> Response:
-    media_type = (
-        None
-        if body is None
-        else "application/problem+json"
-        if status >= 400
-        else "application/json"
-    )
+def _response(status: int, body: api.ResponseBody) -> Response:
+    if status == 204 or (status == 202 and body is None):
+        return Response(status_code=status)
     return Response(
-        b"" if body is None else msgspec.json.encode(body),
+        msgspec.json.encode(body),
         status_code=status,
-        media_type=media_type,
+        media_type="application/problem+json"
+        if status >= 400
+        else "application/json",
     )
 
 
@@ -375,9 +372,16 @@ def _connection_may_call(request: Request, operation: _Operation) -> bool:
     session = app_state.get_current_session()
     if session is None:
         return False
-    if operation in extensions.OPERATIONS and session is not _context(
-        request
-    ).bridge.session_for_notebook(request.path_params["notebook_id"]):
+    model_interaction = operation in (
+        api.Notebook.Write,
+        api.Notebook.Invoke,
+        api.Notebook.Send,
+    )
+    if (
+        operation in extensions.OPERATIONS or model_interaction
+    ) and session is not _context(request).bridge.session_for_notebook(
+        request.path_params["notebook_id"]
+    ):
         return False
     consumer = session.room.get_consumer(ConsumerId(session_id))
     capabilities = (
@@ -387,6 +391,6 @@ def _connection_may_call(request: Request, operation: _Operation) -> bool:
     )
     return (
         capabilities.interact
-        if operation is api.Notebook.Reply
+        if operation is api.Notebook.Reply or model_interaction
         else capabilities.edit
     )

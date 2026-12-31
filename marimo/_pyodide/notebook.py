@@ -610,7 +610,7 @@ class PyodideNotebook:
         """Serve an operation call and reply with its status and body."""
         self.mutations.expire()
         status: int
-        body: msgspec.Struct | None
+        body: protocol.api.ResponseBody
         try:
             call = msgspec.json.decode(
                 raw, type=protocol.api.Call | configuration_api.Call

@@ -443,6 +443,94 @@ class Notebook:
 
         Result: TypeAlias = result.Result[None, MutationProblem]
 
+    class Write:
+        """Write model state."""
+
+        ID: Final = "model.write"
+        METHOD: Final = "PATCH"
+        PATH: Final = "/notebooks/{notebook_id}/models/{model_id}"
+
+        class Params(msgspec.Struct, frozen=True):
+            notebook_id: protocol.NotebookId
+            model_id: protocol.ModelId
+
+        class Headers(msgspec.Struct, frozen=True):
+            idempotency_key: str = msgspec.field(name="idempotency-key")
+
+        class Call(
+            msgspec.Struct,
+            frozen=True,
+            tag_field="operation",
+            tag="model.write",
+        ):
+            params: Notebook.Write.Params
+            headers: Notebook.Write.Headers
+            body: protocol.ModelWriteRequest
+
+        Result: TypeAlias = result.Result[
+            protocol.ModelWriteResponse,
+            MutationProblem | protocol.NoRuntimeProblem,
+        ]
+
+    class Invoke:
+        """Call a registered model function."""
+
+        ID: Final = "model.call"
+        METHOD: Final = "POST"
+        PATH: Final = (
+            "/notebooks/{notebook_id}/models/{model_id}/calls/{function}"
+        )
+
+        class Params(msgspec.Struct, frozen=True):
+            notebook_id: protocol.NotebookId
+            model_id: protocol.ModelId
+            function: str
+
+        class Headers(msgspec.Struct, frozen=True):
+            idempotency_key: str = msgspec.field(name="idempotency-key")
+
+        class Call(
+            msgspec.Struct,
+            frozen=True,
+            tag_field="operation",
+            tag="model.call",
+        ):
+            params: Notebook.Invoke.Params
+            headers: Notebook.Invoke.Headers
+            body: protocol.ModelCallRequest
+
+        Result: TypeAlias = result.Result[
+            protocol.JsonValue, MutationProblem | protocol.NoRuntimeProblem
+        ]
+
+    class Send:
+        """Queue a message for a model."""
+
+        ID: Final = "model.send"
+        METHOD: Final = "POST"
+        PATH: Final = "/notebooks/{notebook_id}/models/{model_id}/messages"
+
+        class Params(msgspec.Struct, frozen=True):
+            notebook_id: protocol.NotebookId
+            model_id: protocol.ModelId
+
+        class Headers(msgspec.Struct, frozen=True):
+            idempotency_key: str = msgspec.field(name="idempotency-key")
+
+        class Call(
+            msgspec.Struct,
+            frozen=True,
+            tag_field="operation",
+            tag="model.send",
+        ):
+            params: Notebook.Send.Params
+            headers: Notebook.Send.Headers
+            body: protocol.ModelSendRequest
+
+        Result: TypeAlias = result.Result[
+            None, MutationProblem | protocol.NoRuntimeProblem
+        ]
+
     class Handlers(Protocol[_ContextT_contra]):
         async def delete(
             self, call: Notebook.Delete.Call, context: _ContextT_contra, /
@@ -528,6 +616,24 @@ class Notebook:
             """Publish a custom event."""
             ...
 
+        async def write(
+            self, call: Notebook.Write.Call, context: _ContextT_contra, /
+        ) -> Notebook.Write.Result:
+            """Write model state."""
+            ...
+
+        async def invoke(
+            self, call: Notebook.Invoke.Call, context: _ContextT_contra, /
+        ) -> Notebook.Invoke.Result:
+            """Call a registered model function."""
+            ...
+
+        async def send(
+            self, call: Notebook.Send.Call, context: _ContextT_contra, /
+        ) -> Notebook.Send.Result:
+            """Queue a message for a model."""
+            ...
+
 
 Operation: TypeAlias = (
     type[Host.Create]
@@ -545,6 +651,9 @@ Operation: TypeAlias = (
     | type[Notebook.Save]
     | type[Notebook.Update]
     | type[Notebook.Emit]
+    | type[Notebook.Write]
+    | type[Notebook.Invoke]
+    | type[Notebook.Send]
 )
 
 OPERATIONS: tuple[Operation, ...] = (
@@ -563,6 +672,9 @@ OPERATIONS: tuple[Operation, ...] = (
     Notebook.Save,
     Notebook.Update,
     Notebook.Emit,
+    Notebook.Write,
+    Notebook.Invoke,
+    Notebook.Send,
 )
 
 Call: TypeAlias = (
@@ -581,11 +693,13 @@ Call: TypeAlias = (
     | Notebook.Save.Call
     | Notebook.Update.Call
     | Notebook.Emit.Call
+    | Notebook.Write.Call
+    | Notebook.Invoke.Call
+    | Notebook.Send.Call
 )
 
-Result: TypeAlias = result.Result[
-    tuple[int, msgspec.Struct | None], protocol.Problem
-]
+ResponseBody: TypeAlias = msgspec.Struct | protocol.JsonValue
+Result: TypeAlias = result.Result[tuple[int, ResponseBody], protocol.Problem]
 
 _T = TypeVar("_T")
 _E = TypeVar("_E")
@@ -656,4 +770,12 @@ class Api(Generic[_ContextT_contra]):
                 )
             case Notebook.Emit.Call():
                 return answered(204, await self._notebook.emit(call, context))
+            case Notebook.Write.Call():
+                return answered(200, await self._notebook.write(call, context))
+            case Notebook.Invoke.Call():
+                return answered(
+                    200, await self._notebook.invoke(call, context)
+                )
+            case Notebook.Send.Call():
+                return answered(202, await self._notebook.send(call, context))
         assert_never(call)

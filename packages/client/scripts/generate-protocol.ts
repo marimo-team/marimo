@@ -206,6 +206,11 @@ try {
     /^export const JsonValue = zod\.unknown\(\)/m,
     "export const JsonValue = zod.json()",
   );
+  // Keep the native Zod validator independent of the OpenAPI pattern.
+  generated = generated.replace(
+    /^export const Base64BufferRegExp = [^;]+;\s*export const Base64Buffer = [^;]+;/m,
+    "export const Base64Buffer = zod.base64();",
+  );
   // Brand IDs when decoding the records and removal messages that name them.
   for (const id of ["CellId", "RunId"]) {
     const scalar = new RegExp(
