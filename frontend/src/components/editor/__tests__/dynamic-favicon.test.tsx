@@ -235,6 +235,49 @@ describe("DynamicFavicon", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("restores the page's declared favicon on focus", () => {
+    const declaredIcon = "/assets/runtime-123/favicon.ico";
+    favicon.setAttribute("href", declaredIcon);
+    render(<DynamicFavicon isRunning={false} />);
+    window.dispatchEvent(new Event("focus"));
+    expect(favicon.getAttribute("href")).toBe(declaredIcon);
+  });
+
+  it("restores the page's declared favicon after the reset timer expires", async () => {
+    vi.useFakeTimers();
+    const declaredIcon = "/assets/runtime-123/favicon.ico";
+    favicon.setAttribute("href", declaredIcon);
+
+    const { rerender } = render(<DynamicFavicon isRunning={true} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(favicon.href).toContain("circle-play.ico");
+
+    rerender(<DynamicFavicon isRunning={false} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(favicon.href).toContain("circle-check.ico");
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(favicon.getAttribute("href")).toBe(declaredIcon);
+  });
+
+  it("preserves a declared icon whose href does not contain 'favicon'", async () => {
+    vi.useFakeTimers();
+    const declaredIcon = "/assets/app-icon.svg";
+    favicon.setAttribute("href", declaredIcon);
+
+    const { rerender } = render(<DynamicFavicon isRunning={false} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(favicon.getAttribute("href")).toBe(declaredIcon);
+
+    rerender(<DynamicFavicon isRunning={true} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(favicon.href).toContain("circle-play.ico");
+
+    rerender(<DynamicFavicon isRunning={false} />);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(favicon.getAttribute("href")).toBe(declaredIcon);
+  });
+
   describe("notifications", () => {
     beforeEach(() => {
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
