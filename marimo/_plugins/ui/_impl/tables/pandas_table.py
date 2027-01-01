@@ -45,7 +45,6 @@ LOGGER = _loggers.marimo_logger()
 _SCALAR_INFERRED_DTYPES = frozenset(
     {
         "string",
-        "bytes",
         "integer",
         "floating",
         "mixed-integer-float",
@@ -595,18 +594,21 @@ class PandasTableManagerFactory(TableManagerFactory):
                 # pandas keeps dates, Decimals, UUIDs and mixed values in
                 # object columns. Homogeneous scalar columns are searched as
                 # strings; in mixed ones, lists and dicts are masked out first
-                # so they stay unsearchable, like List columns.
+                # so they stay unsearchable, like List columns, and so are bytes.
                 values = nw.to_native(self.data)[column]
                 kind = pd.api.types.infer_dtype(values, skipna=True)
-                if kind == "empty":
+                # Bytes can't always be decoded as text, so a bytes column is
+                # skipped like a Binary one.
+                if kind in ("empty", "bytes"):
                     return None
                 if kind in _SCALAR_INFERRED_DTYPES:
                     return nw.col(column).cast(nw.String).str.contains(pattern)
-                nested = (
-                    values.map(pd.api.types.is_list_like, na_action="ignore")
-                    .astype("boolean")
-                    .fillna(False)
-                )
+                nested = values.map(
+                    lambda v: (
+                        pd.api.types.is_list_like(v)
+                        or isinstance(v, (bytes, bytearray, memoryview))
+                    )
+                ).astype(bool)
                 text = values.where(~nested & values.notna()).astype("string")
                 matches = text.str.contains(pattern, regex=True, na=False)
                 return nw.new_series(

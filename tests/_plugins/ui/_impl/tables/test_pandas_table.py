@@ -20,6 +20,9 @@ from marimo._dependencies.dependencies import DependencyManager
 from marimo._output.data.data import BIGINT_KEY, sanitize_json_bigint
 from marimo._plugins.ui._impl.table import SortArgs
 from marimo._plugins.ui._impl.tables.format import FormatMapping
+from marimo._plugins.ui._impl.tables.narwhals_table import (
+    NarwhalsTableManager,
+)
 from marimo._plugins.ui._impl.tables.pandas_table import (
     PandasTableManagerFactory,
     _extension_column_needs_stringify,
@@ -1365,6 +1368,28 @@ class TestPandasTableManager(unittest.TestCase):
         result = manager.search("a")
         assert result.get_num_rows() == 0
         assert result.get_column_names() == ["tags"]
+
+        # The generic manager has no override, so this hits the fallback
+        # for frames without any searchable column.
+        generic = NarwhalsTableManager.from_dataframe(df)
+        result = generic.search("a")
+        assert result.get_num_rows() == 0
+        assert result.get_column_names() == ["tags"]
+
+    def test_search_skips_bytes_in_object_columns(self) -> None:
+        for data in ([b"\xff", None], ["abc", b"\xff"]):
+            df = pd.DataFrame({"id": [1, 2], "data": data})
+            result = self.factory.create()(df).search("2")
+
+            assert result.get_num_rows() == 1
+            assert nw.from_native(result.data)["id"].to_list() == [2]
+
+    def test_search_mixed_object_column_with_nat(self) -> None:
+        df = pd.DataFrame({"id": [1, 2, 3], "code": ["abc", 5, pd.NaT]})
+        result = self.factory.create()(df).search("2")
+
+        assert result.get_num_rows() == 1
+        assert nw.from_native(result.data)["id"].to_list() == [2]
 
     def test_search_with_index_columns(self) -> None:
         """
