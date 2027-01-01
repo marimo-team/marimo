@@ -41,6 +41,10 @@ def markdown_to_marimo(
     if not source:
         source = " "
 
+    # Jupyter stores literal Markdown even when the original was an f-string.
+    if "f" in prefix.lower():
+        source = source.replace("{", "{{").replace("}", "}}")
+
     raw = "r" in prefix.lower()
     delimiters: tuple[str, ...]
     if not raw:
