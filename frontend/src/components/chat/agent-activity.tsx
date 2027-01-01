@@ -8,7 +8,7 @@ import type { TurnTiming } from "./turn-timing";
 
 interface AgentActivityProps {
   running: boolean;
-  thinking?: boolean;
+  runningLabel?: string;
   interrupted?: boolean;
   defaultOpen?: boolean;
   timing?: TurnTiming;
@@ -19,7 +19,7 @@ interface AgentActivityProps {
 
 export const AgentActivity: React.FC<AgentActivityProps> = ({
   running,
-  thinking = false,
+  runningLabel = "Thinking",
   interrupted = false,
   defaultOpen = false,
   timing,
@@ -28,28 +28,23 @@ export const AgentActivity: React.FC<AgentActivityProps> = ({
   steps = NO_STEPS,
 }) => {
   const [userOpen, setUserOpen] = React.useState<boolean>();
-  const open = userOpen ?? (running || defaultOpen);
+  const open = userOpen ?? defaultOpen;
   const now = useNow(running);
   const hasSteps = steps.length > 0;
 
   const header = running ? (
     <>
-      <output className={SHIMMER_CLASS}>
-        {thinking ? "Thinking…" : "Working…"}
-      </output>
+      <output className={cn("truncate", SHIMMER_CLASS)}>{runningLabel}…</output>
       {timing && (
-        <span className="tabular-nums">
+        <span className="shrink-0 whitespace-nowrap tabular-nums">
           {formatDuration(now - timing.startedAt)}
         </span>
       )}
     </>
   ) : (
-    <>
-      <span>{doneLabel({ interrupted, timing, toolCount })}</span>
-      {failedCount > 0 && (
-        <span className="text-(--red-11)">· {failedCount} failed</span>
-      )}
-    </>
+    <span className="truncate">
+      {doneLabel({ interrupted, timing, toolCount })}
+    </span>
   );
 
   return (
@@ -59,9 +54,14 @@ export const AgentActivity: React.FC<AgentActivityProps> = ({
           type="button"
           onClick={() => setUserOpen(!open)}
           aria-expanded={open}
-          className="group/activity -mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/6 hover:text-foreground focus-visible:outline-1 focus-visible:outline-(--slate-8)"
+          className="group/activity -mx-1.5 flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/6 hover:text-foreground focus-visible:outline-1 focus-visible:outline-(--slate-8)"
         >
           {header}
+          {failedCount > 0 && (
+            <span className="shrink-0 text-(--red-11)">
+              · {failedCount} failed
+            </span>
+          )}
           <ChevronRightIcon
             aria-hidden={true}
             className={cn(

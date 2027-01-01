@@ -27,10 +27,23 @@ interface ToolDescription {
 
 type Phase = "running" | "done";
 
-const KNOWN_TOOLS: Record<
-  string,
-  { running: string; done: string; icon: LucideIcon }
-> = {
+interface ToolLabels {
+  running: string;
+  done: string;
+  icon: LucideIcon;
+}
+
+const KNOWN_TOOLS: Record<string, ToolLabels> = {
+  execute_code: {
+    running: "Running code",
+    done: "Ran code",
+    icon: SquareTerminalIcon,
+  },
+  edit_notebook_tool: {
+    running: "Editing notebook",
+    done: "Edited notebook",
+    icon: PencilIcon,
+  },
   get_marimo_rules: {
     running: "Reading marimo guidelines",
     done: "Read marimo guidelines",
@@ -83,7 +96,7 @@ const KNOWN_TOOLS: Record<
   },
 };
 
-const EDIT_LABELS = {
+const EDIT_LABELS: Record<string, ToolLabels> = {
   add_cell: { running: "Adding cell", done: "Added cell", icon: PlusIcon },
   update_cell: {
     running: "Editing cell",
@@ -95,7 +108,7 @@ const EDIT_LABELS = {
     done: "Deleted cell",
     icon: Trash2Icon,
   },
-} as const;
+};
 
 export function describeToolCall(
   toolName: string,
@@ -103,57 +116,52 @@ export function describeToolCall(
   phase: Phase,
 ): ToolDescription {
   const name = formatToolName(toolName);
-
-  if (name === "execute_code") {
+  const labels = getToolLabels(name, input);
+  if (!labels) {
     return {
-      label: phase === "running" ? "Running code" : "Ran code",
-      detail: isRecord(input) ? summarizeCode(input.code) : undefined,
-      icon: SquareTerminalIcon,
+      label: phase === "running" ? "Calling" : "Called",
+      detail: name,
+      icon: WrenchIcon,
     };
   }
 
-  if (name === "edit_notebook_tool") {
-    const edit = getEdit(input);
-    if (edit) {
-      const labels = EDIT_LABELS[edit.type];
-      return {
-        label: labels[phase],
-        detail: summarizeCode(edit.code),
-        icon: labels.icon,
-      };
-    }
-    return {
-      label: phase === "running" ? "Editing notebook" : "Edited notebook",
-      icon: PencilIcon,
-    };
-  }
-
-  if (Object.hasOwn(KNOWN_TOOLS, name)) {
-    const known = KNOWN_TOOLS[name];
-    return { label: known[phase], icon: known.icon };
-  }
-
-  return {
-    label: phase === "running" ? "Calling" : "Called",
-    detail: name,
-    icon: WrenchIcon,
+  const description: ToolDescription = {
+    label: labels[phase],
+    icon: labels.icon,
   };
+  if (labels.code != null) {
+    description.detail = summarizeCode(labels.code);
+  }
+  return description;
 }
 
-function getEdit(
+export function getRunningToolLabel(toolName: string, input: unknown): string {
+  const name = formatToolName(toolName);
+  return getToolLabels(name, input)?.running ?? `Calling ${name}`;
+}
+
+function getToolLabels(
+  name: string,
   input: unknown,
-): { type: keyof typeof EDIT_LABELS; code?: string } | undefined {
-  if (!isRecord(input) || !isRecord(input.edit)) {
+): (ToolLabels & { code?: unknown }) | undefined {
+  if (!Object.hasOwn(KNOWN_TOOLS, name)) {
     return undefined;
   }
-  const { type, code } = input.edit;
-  if (typeof type !== "string" || !Object.hasOwn(EDIT_LABELS, type)) {
-    return undefined;
+  const labels = KNOWN_TOOLS[name];
+  if (name === "execute_code" && isRecord(input)) {
+    return { ...labels, code: input.code };
   }
-  return {
-    type: type as keyof typeof EDIT_LABELS,
-    code: typeof code === "string" ? code : undefined,
-  };
+  if (
+    name === "edit_notebook_tool" &&
+    isRecord(input) &&
+    isRecord(input.edit)
+  ) {
+    const { type, code } = input.edit;
+    if (typeof type === "string" && Object.hasOwn(EDIT_LABELS, type)) {
+      return { ...EDIT_LABELS[type], code };
+    }
+  }
+  return labels;
 }
 
 function summarizeCode(code: unknown): string | undefined {
