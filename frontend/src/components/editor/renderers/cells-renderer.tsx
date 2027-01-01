@@ -15,6 +15,7 @@ import { type AppMode, kioskModeAtom } from "@/core/mode";
 import { NotebookContextMenu } from "../cell/cell-context-menu";
 import { cellRendererPlugins } from "./plugins";
 import type { ICellRendererPlugin } from "./types";
+import { useScrollToUrlFragment } from "./useScrollToUrlFragment";
 
 interface Props {
   appConfig: AppConfig;
@@ -25,6 +26,7 @@ export const CellsRenderer: React.FC<PropsWithChildren<Props>> = memo(
   ({ appConfig, mode, children }) => {
     const { selectedLayout } = useLayoutState();
     const kioskMode = useAtomValue(kioskModeAtom);
+    useScrollToUrlFragment();
 
     // Render children (the editable notebook) in edit mode, and in present
     // mode with the vertical layout: keeping the same tree across the
