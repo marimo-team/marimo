@@ -2,25 +2,19 @@
 # AUTO-GENERATED FILE — DO NOT EDIT.
 # Regenerate with `make host-protocol-codegen`.
 # ruff: noqa: TC003 - msgspec resolves annotations at runtime
-"""Python bindings for the `marimo.breakpoints` notebook extension.
-
-Each operation defines a `Call` type for its decoded request and a
-`Result` type for its handler's response. The host uses `event`
-to publish the extension's record and `handle` to dispatch a call to
-the handlers for one notebook.
-"""
+"""Python bindings for the `marimo.breakpoints` notebook extension."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Final, Protocol, TypeAlias, assert_never
+from typing import Annotated, ClassVar, Protocol, TypeAlias, assert_never
 
 import msgspec
 from msgspec import UNSET, Meta, Struct, UnsetType
 
 from marimo._core import protocol, result
 from marimo._core.protocol import Timestamp
-from marimo._core.protocol.api import MutationProblem
+from marimo._core.protocol.api import MutationProblem, Responses
 from marimo._core.stream import ExtensionEvent
 
 BreakpointLine: TypeAlias = Annotated[int, Meta(ge=1)]
@@ -86,9 +80,11 @@ def event(
 class Replace:
     """Replace the notebook's debugger breakpoints."""
 
-    ID: Final = "notebook.extensions.breakpoints.replace"
-    METHOD: Final = "PUT"
-    PATH: Final = "/extensions/marimo.breakpoints/notebooks/{notebook_id}"
+    ID: ClassVar[str] = "notebook.extensions.breakpoints.replace"
+    METHOD: ClassVar[str] = "PUT"
+    PATH: ClassVar[str] = (
+        "/extensions/marimo.breakpoints/notebooks/{notebook_id}"
+    )
 
     class Params(msgspec.Struct, frozen=True):
         notebook_id: protocol.NotebookId
@@ -106,7 +102,11 @@ class Replace:
         headers: Replace.Headers
         body: ReplaceBreakpointsRequest
 
-    Result: TypeAlias = result.Result[Breakpoints, MutationProblem]
+    Problem: TypeAlias = MutationProblem
+    Result: TypeAlias = result.Result[Breakpoints, Problem]
+    RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+        {200: Breakpoints}, Problem
+    )
 
 
 class Handlers(Protocol):

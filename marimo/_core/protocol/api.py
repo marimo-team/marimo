@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import (
-    Final,
+    TYPE_CHECKING,
+    ClassVar,
     Generic,
     Literal,
     Protocol,
@@ -20,6 +22,10 @@ from typing import (
 import msgspec
 
 from marimo._core import protocol, result
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from types import UnionType
 
 # What a host passes each handler besides the call, such as who sent it.
 _ContextT_contra = TypeVar("_ContextT_contra", contravariant=True)
@@ -36,14 +42,25 @@ MutationProblem: TypeAlias = (
     | protocol.UnsupportedOperationProblem
 )
 
+_CallT = TypeVar("_CallT")
+_ResultT = TypeVar("_ResultT")
+
+
+@dataclass(frozen=True)
+class Responses(Generic[_CallT, _ResultT]):
+    """Success and error response types for a host operation."""
+
+    success: Mapping[int, type[msgspec.Struct] | None]
+    problems: type[msgspec.Struct] | UnionType
+
 
 class Host:
     class Create:
         """Create a notebook."""
 
-        ID: Final = "notebook.create"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks"
+        ID: ClassVar[str] = "notebook.create"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks"
 
         class Headers(msgspec.Struct, frozen=True):
             idempotency_key: str = msgspec.field(name="idempotency-key")
@@ -57,7 +74,11 @@ class Host:
             headers: Host.Create.Headers
             body: protocol.CreateNotebookRequest
 
-        Result: TypeAlias = result.Result[protocol.Notebook, MutationProblem]
+        Problem: TypeAlias = MutationProblem
+        Result: TypeAlias = result.Result[protocol.Notebook, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {201: protocol.Notebook}, Problem
+        )
 
     class Handlers(Protocol[_ContextT_contra]):
         async def create(
@@ -71,9 +92,9 @@ class Notebook:
     class Delete:
         """Delete a notebook."""
 
-        ID: Final = "notebook.delete"
-        METHOD: Final = "DELETE"
-        PATH: Final = "/notebooks/{notebook_id}"
+        ID: ClassVar[str] = "notebook.delete"
+        METHOD: ClassVar[str] = "DELETE"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -90,14 +111,18 @@ class Notebook:
             params: Notebook.Delete.Params
             headers: Notebook.Delete.Headers
 
-        Result: TypeAlias = result.Result[None, MutationProblem]
+        Problem: TypeAlias = MutationProblem
+        Result: TypeAlias = result.Result[None, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {204: None}, Problem
+        )
 
     class Edit:
         """Change parts of the document."""
 
-        ID: Final = "notebook.edit"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/edits"
+        ID: ClassVar[str] = "notebook.edit"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/edits"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -115,17 +140,20 @@ class Notebook:
             headers: Notebook.Edit.Headers
             body: protocol.EditRequest
 
-        Result: TypeAlias = result.Result[
-            protocol.EditResponse,
-            MutationProblem | protocol.PreconditionFailedProblem,
-        ]
+        Problem: TypeAlias = (
+            MutationProblem | protocol.PreconditionFailedProblem
+        )
+        Result: TypeAlias = result.Result[protocol.EditResponse, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {200: protocol.EditResponse}, Problem
+        )
 
     class Open:
         """Show a notebook in the host's own interface."""
 
-        ID: Final = "notebook.open"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/open"
+        ID: ClassVar[str] = "notebook.open"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/open"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -142,16 +170,20 @@ class Notebook:
             params: Notebook.Open.Params
             headers: Notebook.Open.Headers
 
+        Problem: TypeAlias = MutationProblem
         Result: TypeAlias = result.Result[
-            protocol.OpenNotebookResponse, MutationProblem
+            protocol.OpenNotebookResponse, Problem
         ]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {200: protocol.OpenNotebookResponse}, Problem
+        )
 
     class Reply:
         """Answer an execution's pending input."""
 
-        ID: Final = "input.reply"
-        METHOD: Final = "POST"
-        PATH: Final = (
+        ID: ClassVar[str] = "input.reply"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = (
             "/notebooks/{notebook_id}/runtime/inputs/{input_id}/reply"
         )
 
@@ -172,14 +204,18 @@ class Notebook:
             headers: Notebook.Reply.Headers
             body: protocol.InputReplyRequest
 
-        Result: TypeAlias = result.Result[protocol.Input, MutationProblem]
+        Problem: TypeAlias = MutationProblem
+        Result: TypeAlias = result.Result[protocol.Input, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {200: protocol.Input}, Problem
+        )
 
     class Interrupt:
         """Interrupt the notebook's runtime."""
 
-        ID: Final = "runtime.interrupt"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/runtime/interrupt"
+        ID: ClassVar[str] = "runtime.interrupt"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime/interrupt"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -196,16 +232,18 @@ class Notebook:
             params: Notebook.Interrupt.Params
             headers: Notebook.Interrupt.Headers
 
-        Result: TypeAlias = result.Result[
-            protocol.Runtime, MutationProblem | protocol.NoRuntimeProblem
-        ]
+        Problem: TypeAlias = MutationProblem | protocol.NoRuntimeProblem
+        Result: TypeAlias = result.Result[protocol.Runtime, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {202: protocol.Runtime}, Problem
+        )
 
     class Cancel:
         """Cancel a run."""
 
-        ID: Final = "runtime.cancel"
-        METHOD: Final = "DELETE"
-        PATH: Final = "/notebooks/{notebook_id}/runtime/runs/{run_id}"
+        ID: ClassVar[str] = "runtime.cancel"
+        METHOD: ClassVar[str] = "DELETE"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime/runs/{run_id}"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -223,14 +261,18 @@ class Notebook:
             params: Notebook.Cancel.Params
             headers: Notebook.Cancel.Headers
 
-        Result: TypeAlias = result.Result[protocol.Run, MutationProblem]
+        Problem: TypeAlias = MutationProblem
+        Result: TypeAlias = result.Result[protocol.Run, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {202: protocol.Run}, Problem
+        )
 
     class Restart:
         """Restart the notebook's kernel."""
 
-        ID: Final = "runtime.restart"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/runtime/restart"
+        ID: ClassVar[str] = "runtime.restart"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime/restart"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -247,16 +289,18 @@ class Notebook:
             params: Notebook.Restart.Params
             headers: Notebook.Restart.Headers
 
-        Result: TypeAlias = result.Result[
-            protocol.Runtime, MutationProblem | protocol.NoRuntimeProblem
-        ]
+        Problem: TypeAlias = MutationProblem | protocol.NoRuntimeProblem
+        Result: TypeAlias = result.Result[protocol.Runtime, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {202: protocol.Runtime}, Problem
+        )
 
     class Run:
         """Run notebook cells."""
 
-        ID: Final = "runtime.run"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/runtime/runs"
+        ID: ClassVar[str] = "runtime.run"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime/runs"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -274,19 +318,22 @@ class Notebook:
             headers: Notebook.Run.Headers
             body: protocol.RunRequest
 
-        Result: TypeAlias = result.Result[
-            protocol.Run,
+        Problem: TypeAlias = (
             MutationProblem
             | protocol.NoRuntimeProblem
-            | protocol.PreconditionFailedProblem,
-        ]
+            | protocol.PreconditionFailedProblem
+        )
+        Result: TypeAlias = result.Result[protocol.Run, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {202: protocol.Run}, Problem
+        )
 
     class Execute:
         """Execute Python with notebook values."""
 
-        ID: Final = "runtime.execute"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/runtime/execute"
+        ID: ClassVar[str] = "runtime.execute"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime/execute"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -304,16 +351,18 @@ class Notebook:
             headers: Notebook.Execute.Headers
             body: protocol.ExecuteRequest
 
-        Result: TypeAlias = result.Result[
-            protocol.Run, MutationProblem | protocol.NoRuntimeProblem
-        ]
+        Problem: TypeAlias = MutationProblem | protocol.NoRuntimeProblem
+        Result: TypeAlias = result.Result[protocol.Run, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {202: protocol.Run}, Problem
+        )
 
     class Start:
         """Start the notebook's runtime, or find the one it has."""
 
-        ID: Final = "runtime.start"
-        METHOD: Final = "PUT"
-        PATH: Final = "/notebooks/{notebook_id}/runtime"
+        ID: ClassVar[str] = "runtime.start"
+        METHOD: ClassVar[str] = "PUT"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -331,17 +380,20 @@ class Notebook:
             headers: Notebook.Start.Headers
             body: protocol.StartRuntimeRequest
 
+        Problem: TypeAlias = MutationProblem | protocol.DecisionRequiredProblem
         Result: TypeAlias = result.Result[
-            tuple[Literal[200, 202], protocol.Runtime],
-            MutationProblem | protocol.DecisionRequiredProblem,
+            tuple[Literal[200, 202], protocol.Runtime], Problem
         ]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {200: protocol.Runtime, 202: protocol.Runtime}, Problem
+        )
 
     class Stop:
         """Stop the notebook's runtime."""
 
-        ID: Final = "runtime.stop"
-        METHOD: Final = "DELETE"
-        PATH: Final = "/notebooks/{notebook_id}/runtime"
+        ID: ClassVar[str] = "runtime.stop"
+        METHOD: ClassVar[str] = "DELETE"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/runtime"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -358,16 +410,18 @@ class Notebook:
             params: Notebook.Stop.Params
             headers: Notebook.Stop.Headers
 
-        Result: TypeAlias = result.Result[
-            protocol.Runtime, MutationProblem | protocol.NoRuntimeProblem
-        ]
+        Problem: TypeAlias = MutationProblem | protocol.NoRuntimeProblem
+        Result: TypeAlias = result.Result[protocol.Runtime, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {202: protocol.Runtime}, Problem
+        )
 
     class Save:
         """Write the document to the host's store."""
 
-        ID: Final = "notebook.save"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/save"
+        ID: ClassVar[str] = "notebook.save"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/save"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -386,19 +440,22 @@ class Notebook:
             headers: Notebook.Save.Headers
             body: protocol.SaveRequest
 
-        Result: TypeAlias = result.Result[
-            protocol.EditResponse,
+        Problem: TypeAlias = (
             MutationProblem
             | protocol.PreconditionFailedProblem
-            | protocol.DecisionRequiredProblem,
-        ]
+            | protocol.DecisionRequiredProblem
+        )
+        Result: TypeAlias = result.Result[protocol.EditResponse, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {200: protocol.EditResponse}, Problem
+        )
 
     class Update:
         """Rename or move a notebook."""
 
-        ID: Final = "notebook.update"
-        METHOD: Final = "PATCH"
-        PATH: Final = "/notebooks/{notebook_id}"
+        ID: ClassVar[str] = "notebook.update"
+        METHOD: ClassVar[str] = "PATCH"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -416,14 +473,18 @@ class Notebook:
             headers: Notebook.Update.Headers
             body: protocol.UpdateNotebookRequest
 
-        Result: TypeAlias = result.Result[protocol.Notebook, MutationProblem]
+        Problem: TypeAlias = MutationProblem
+        Result: TypeAlias = result.Result[protocol.Notebook, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {200: protocol.Notebook}, Problem
+        )
 
     class Emit:
         """Publish a custom event."""
 
-        ID: Final = "notebook.emit"
-        METHOD: Final = "POST"
-        PATH: Final = "/notebooks/{notebook_id}/emit"
+        ID: ClassVar[str] = "notebook.emit"
+        METHOD: ClassVar[str] = "POST"
+        PATH: ClassVar[str] = "/notebooks/{notebook_id}/emit"
 
         class Params(msgspec.Struct, frozen=True):
             notebook_id: protocol.NotebookId
@@ -441,7 +502,11 @@ class Notebook:
             headers: Notebook.Emit.Headers
             body: protocol.EmitRequest
 
-        Result: TypeAlias = result.Result[None, MutationProblem]
+        Problem: TypeAlias = MutationProblem
+        Result: TypeAlias = result.Result[None, Problem]
+        RESPONSES: ClassVar[Responses[Call, Result]] = Responses(
+            {204: None}, Problem
+        )
 
     class Handlers(Protocol[_ContextT_contra]):
         async def delete(
