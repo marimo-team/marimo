@@ -8,7 +8,7 @@ reply raises a `ClientError`.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol, TypeVar, cast, get_args
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import msgspec
 
@@ -120,10 +120,16 @@ class HttpSender:
         headers: dict[str, str],
         *,
         body: bytes | None = None,
+        params: dict[str, str] | None = None,
     ) -> AbstractAsyncContextManager[Response]:
         if self.closed:
             raise RuntimeError("The host client is closed")
-        url = self.base._replace(path=self.base.path.rstrip("/") + path)
+        query = "&".join(
+            filter(None, (self.base.query, urlencode(params or {})))
+        )
+        url = self.base._replace(
+            path=self.base.path.rstrip("/") + path, query=query
+        )
         headers["Authorization"] = f"Bearer {self._token}"
         return self._transport(Request(method, url, headers, body))
 
