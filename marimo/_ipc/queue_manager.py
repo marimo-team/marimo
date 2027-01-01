@@ -88,7 +88,8 @@ class QueueManager:
                 msgspec.msgpack.encode(StopKernelCommand()),
                 flags=zmq.DONTWAIT,
             )
-        except zmq.Again:
+        except zmq.ZMQError:
+            # Cleanup must continue even if the control socket failed.
             pass
 
     @classmethod

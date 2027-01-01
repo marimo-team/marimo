@@ -49,6 +49,7 @@ from marimo._server.workspace import SingleFileWorkspace
 from marimo._session import Session
 from marimo._session.consumer import SessionConsumer
 from marimo._session.events import SessionEventBus
+from marimo._session.extensions.extensions import QueueExtension
 from marimo._session.managers import (
     KernelManagerImpl,
     QueueManagerImpl,
@@ -1834,6 +1835,7 @@ async def test_session_instantiates_only_once_per_kernel(
         object_ids=[], values=[], auto_run=False
     )
     for _ in range(2):
+        queue_manager = MagicMock(spec=QueueManagerImpl)
         session = SessionImpl(
             session_view=SessionView(),
             initialization_id="notebook.py",
@@ -1842,22 +1844,19 @@ async def test_session_instantiates_only_once_per_kernel(
             app_file_manager=AppFileManager.from_app(InternalApp(App())),
             config_manager=get_default_config_manager(current_path=None),
             ttl_seconds=None,
-            extensions=[],
+            extensions=[QueueExtension(queue_manager)],
         )
-        received = MagicMock()
-        session._event_bus.emit_received_command = received
+        submit = queue_manager.put_control_request
         try:
             if fail_first:
-                received.side_effect = RuntimeError("submission failed")
+                submit.side_effect = RuntimeError("submission failed")
                 with pytest.raises(RuntimeError, match="submission failed"):
                     session.instantiate(request, http_request=None)
-                received.side_effect = None
-                received.reset_mock()
+                submit.side_effect = None
+                submit.reset_mock()
             for _ in range(10):
                 session.instantiate(request, http_request=None)
-            received.assert_called_once()
-            assert isinstance(
-                received.call_args.args[1], CreateNotebookCommand
-            )
+            submit.assert_called_once()
+            assert isinstance(submit.call_args.args[0], CreateNotebookCommand)
         finally:
             session.close()

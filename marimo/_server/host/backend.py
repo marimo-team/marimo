@@ -305,7 +305,14 @@ class SessionBackend(SessionConsumer):
     def _submit(self, run: _Run, command: CommandMessage) -> None:
         run.submitted = True
         self._translators.add(run.translator)
-        run.session.put_control_request(command, from_consumer_id=None)
+        try:
+            run.session.put_control_request(
+                command, from_consumer_id=None, require_queue=True
+            )
+        except Exception:
+            run.submitted = False
+            self._translators.forget(run.translator.run_id)
+            raise
         self._handover.finish(run.turn)
 
     async def _run_code(

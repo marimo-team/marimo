@@ -862,6 +862,56 @@ class TestAppHostSandbox:
 
 @pytest.mark.requires("zmq")
 class TestAppHostQueueManager:
+    @pytest.mark.parametrize("closed", [False, True])
+    def test_control_request_fails_when_host_is_unavailable(
+        self, closed: bool
+    ) -> None:
+        from unittest.mock import Mock
+
+        from marimo._runtime.commands import ExecuteScratchpadCommand
+        from marimo._session.app_host.host import AppHost
+        from marimo._session.managers.app_host import AppHostQueueManager
+
+        host = AppHost("/tmp/test_app.py")
+        queue_manager = AppHostQueueManager(host, "s1")
+        if closed:
+            host._conn = Mock()
+            host.shutdown()
+
+        with pytest.raises(RuntimeError, match="command queue is unavailable"):
+            queue_manager.put_control_request(
+                ExecuteScratchpadCommand(code="1")
+            )
+
+    def test_control_request_can_be_retried_after_send_fails(self) -> None:
+        from unittest.mock import Mock, call
+
+        import zmq
+
+        from marimo._runtime.commands import ExecuteScratchpadCommand
+        from marimo._session.app_host.commands import (
+            Channel,
+            encode_kernel_command,
+        )
+        from marimo._session.app_host.host import AppHost
+        from marimo._session.managers.app_host import AppHostQueueManager
+
+        host = AppHost("/tmp/test_app.py")
+        conn = Mock()
+        conn.cmd.send_multipart.side_effect = [zmq.Again(), None]
+        host._conn = conn
+        queue_manager = AppHostQueueManager(host, "s1")
+        command = ExecuteScratchpadCommand(code="1")
+
+        with pytest.raises(zmq.Again):
+            queue_manager.put_control_request(command)
+
+        queue_manager.put_control_request(command)
+        send = call(
+            [b"s1", Channel.CONTROL.value, encode_kernel_command(command)]
+        )
+        assert conn.cmd.send_multipart.call_args_list == [send, send]
+
     def test_stream_queue_is_regular_queue(self) -> None:
         """AppHostQueueManager's stream_queue is a regular queue.Queue."""
         import queue

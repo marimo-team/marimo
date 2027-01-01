@@ -70,8 +70,14 @@ class FakeSession:
         del http_request
         self.instantiations.append(request)
 
-    def put_control_request(self, request: Any, from_consumer_id: Any) -> None:
-        del from_consumer_id
+    def put_control_request(
+        self,
+        request: Any,
+        from_consumer_id: Any,
+        *,
+        require_queue: bool = False,
+    ) -> None:
+        del from_consumer_id, require_queue
         self.commands.append(request)
         self.submitted.set()
 
