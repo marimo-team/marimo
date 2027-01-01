@@ -1,5 +1,11 @@
 /* Copyright 2026 Marimo. All rights reserved. */
 
+import { parser } from "@lezer/python";
+import {
+  PyKeyword,
+  PyNode,
+  SCOPE_CREATING_NODES,
+} from "../codemirror/python-node-names";
 import { runCells } from "../executions";
 import { store } from "../state/jotai";
 import { variablesAtom } from "../variables/state";
@@ -7,6 +13,38 @@ import type { VariableName } from "../variables/types";
 import { notebookAtom } from "./cells";
 import type { CreateCell, CreateCellOptions } from "./actions";
 import { CellId } from "./ids";
+
+function hasAliasedImport(
+  code: string,
+  moduleName: string,
+  variableName: string,
+): boolean {
+  if (!code.includes(moduleName)) {
+    return false;
+  }
+
+  const target = `${moduleName} as ${variableName}`;
+  let found = false;
+  parser.parse(code).iterate({
+    enter: ({ name, node, to }) => {
+      if (found || SCOPE_CREATING_NODES.has(name)) {
+        return false;
+      }
+      const keyword = node.firstChild;
+      if (
+        name === PyNode.ImportStatement &&
+        keyword?.name === PyKeyword.Import
+      ) {
+        found = code
+          .slice(keyword.to, to)
+          .replaceAll(/\\\r?\n/g, "")
+          .split(",")
+          .some((entry) => entry.trim().replaceAll(/\s+/g, " ") === target);
+      }
+    },
+  });
+  return found;
+}
 
 /**
  * Checks if any Python imports are missing from the current file and adds them if necessary.
@@ -31,12 +69,8 @@ export function maybeAddMissingImport({
 
   // Check if the import statement already exists in the notebook.
   const { cellData, cellIds } = appStore.get(notebookAtom);
-  const regex = new RegExp(
-    `import[ \t]+${moduleName}[ \t]+as[ \t]+${variableName}`,
-    "g",
-  );
   for (const cell of cellIds) {
-    if (regex.test(cellData[cell].code)) {
+    if (hasAliasedImport(cellData[cell].code, moduleName, variableName)) {
       return false;
     }
   }

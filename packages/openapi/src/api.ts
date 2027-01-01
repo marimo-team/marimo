@@ -7059,6 +7059,8 @@ export interface components {
     Snippet: {
       sections: components["schemas"]["SnippetSection"][];
       title: string;
+      /** @default null */
+      titleSectionId?: string | null;
     };
     /** SnippetSection */
     SnippetSection: {
