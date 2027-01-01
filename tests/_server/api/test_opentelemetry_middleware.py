@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -14,55 +13,42 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
     from opentelemetry.trace import Span
     from starlette.requests import Request
     from starlette.types import Message, Receive, Scope, Send
 
-
-def _reset_otel() -> None:
-    """Reset the global OTel tracer provider so each test starts clean."""
-    from opentelemetry import trace
-
-    trace._TRACER_PROVIDER_SET_ONCE._done = False
-    trace._TRACER_PROVIDER = None
+    from marimo._runtime.runtime import Kernel
 
 
-class _CollectingExporter:
-    """Minimal span exporter that collects spans in a list."""
-
-    def __init__(self) -> None:
-        self.spans: list[Any] = []
-
-    def export(self, spans: Sequence[Any]) -> Any:
-        from opentelemetry.sdk.trace.export import SpanExportResult
-
-        self.spans.extend(spans)
-        return SpanExportResult.SUCCESS
-
-    def shutdown(self) -> None:
-        pass
-
-    def force_flush(self, timeout_millis: int = 0) -> bool:  # noqa: ARG002
-        return True
+TRACE_ID = 0x0AF7651916CD43DD8448EB211C80319C
+SPAN_ID = 0xB7AD6B7169203331
+TRACEPARENT = f"00-{TRACE_ID:032x}-{SPAN_ID:016x}-01"
 
 
-def _setup_tracing() -> tuple[Any, _CollectingExporter]:
-    """Set up OTel with a collecting exporter, return (tracer, exporter)."""
-    _reset_otel()
-
+@pytest.fixture
+def exporter(monkeypatch: pytest.MonkeyPatch) -> InMemorySpanExporter:
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
 
-    exporter = _CollectingExporter()
-    provider = TracerProvider()
+    from marimo import _tracer
+    from marimo._server.api import middleware
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
-
-    tracer = trace.get_tracer("marimo.server")
-    return tracer, exporter
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
+    monkeypatch.setattr(_tracer, "_TRACING_AVAILABLE", True)
+    monkeypatch.setattr(
+        middleware, "server_tracer", trace.get_tracer("marimo.server")
+    )
+    return exporter
 
 
 def _make_app() -> Starlette:
@@ -81,117 +67,170 @@ def _make_app() -> Starlette:
 
 @pytest.mark.requires("opentelemetry")
 class TestOpenTelemetryMiddleware:
-    def setup_method(self) -> None:
-        _reset_otel()
-
-    def teardown_method(self) -> None:
-        _reset_otel()
-
-    def test_extracts_traceparent_creates_child_span(self) -> None:
+    def test_extracts_traceparent_creates_child_span(
+        self, exporter: InMemorySpanExporter
+    ) -> None:
         from opentelemetry import trace
         from opentelemetry.trace import TraceFlags
 
-        tracer, exporter = _setup_tracing()
-
-        parent_trace_id = "0af7651916cd43dd8448eb211c80319c"
-        parent_span_id = "b7ad6b7169203331"
-        traceparent = f"00-{parent_trace_id}-{parent_span_id}-01"
-
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            app = _make_app()
-            client = TestClient(app)
-            response = client.get("/", headers={"traceparent": traceparent})
+        response = TestClient(_make_app()).get(
+            "/", headers={"traceparent": TRACEPARENT}
+        )
 
         assert response.status_code == 200
-        assert len(exporter.spans) == 1
-
-        span = exporter.spans[0]
+        (span,) = exporter.get_finished_spans()
         assert span.name == "GET /"
         assert span.kind == trace.SpanKind.SERVER
 
         span_context = span.parent
         assert span_context is not None
-        assert format(span_context.trace_id, "032x") == parent_trace_id
-        assert format(span_context.span_id, "016x") == parent_span_id
+        assert span_context.trace_id == TRACE_ID
+        assert span_context.span_id == SPAN_ID
         assert span_context.trace_flags == TraceFlags(1)
 
-    def test_root_span_when_no_traceparent(self) -> None:
-        tracer, exporter = _setup_tracing()
+    @pytest.mark.parametrize(
+        ("remote_parent", "keys"),
+        [(False, "workflow, tenant"), (True, "workflow"), (False, "")],
+    )
+    async def test_embedded_request_reaches_kernel(
+        self,
+        exporter: InMemorySpanExporter,
+        k: Kernel,
+        monkeypatch: pytest.MonkeyPatch,
+        remote_parent: bool,
+        keys: str,
+    ) -> None:
+        from queue import Queue
 
+        import msgspec
+        from opentelemetry import baggage, context, trace
+
+        from marimo import _tracer
+        from marimo._runtime.commands import (
+            CommandMessage,
+            InvokeFunctionCommand,
+        )
+        from marimo._server.api.middleware import OpenTelemetryMiddleware
+        from marimo._session.queue import route_control_request
+        from marimo._types.ids import RequestId
+
+        monkeypatch.setenv("MARIMO_TRACING_BAGGAGE_KEYS", keys)
+        _tracer._configure_baggage(trace.get_tracer_provider())
+        control: Queue[CommandMessage] = Queue()
+        command = InvokeFunctionCommand(
+            function_call_id=RequestId("id"),
+            namespace="test",
+            function_name="f",
+            args={},
+        )
+
+        async def endpoint(_request: Request) -> PlainTextResponse:
+            route_control_request(command, control, Queue(), Queue())
+            return PlainTextResponse("ok")
+
+        async def handler(_command: InvokeFunctionCommand) -> None:
+            with trace.get_tracer("marimo.kernel").start_as_current_span(
+                "kernel"
+            ):
+                assert baggage.get_baggage("workflow") == "abc"
+
+        k.router.register(InvokeFunctionCommand, handler)
+        app = Starlette(routes=[Route("/", endpoint)])
+        app.add_middleware(OpenTelemetryMiddleware)
+        headers = {"traceparent": TRACEPARENT} if remote_parent else {}
+        token = context.attach(
+            baggage.set_baggage(
+                "workflow", "abc", baggage.set_baggage("other", "private")
+            )
+        )
+        try:
+            with (
+                trace.get_tracer("host").start_as_current_span("host"),
+                TestClient(app) as client,
+            ):
+                assert client.get("/", headers=headers).status_code == 200
+        finally:
+            context.detach(token)
+
+        # Dispatch after the host span has ended, across the IPC codec.
+        assert command.trace_context is msgspec.UNSET
+        payload = msgspec.msgpack.encode(control.get_nowait())
+        await k.handle_message(
+            msgspec.msgpack.decode(payload, type=CommandMessage)
+        )
+        assert baggage.get_baggage("workflow") is None
+        request_span, host, kernel = exporter.get_finished_spans()
+        assert request_span.parent.span_id == host.context.span_id
+        assert kernel.parent.span_id == request_span.context.span_id
+        assert kernel.context.trace_id == host.context.trace_id
+        assert kernel.attributes == (
+            {"baggage.workflow": "abc"} if keys else {}
+        )
+        assert "baggage.workflow" not in request_span.attributes
+        assert not host.attributes
+
+    def test_extraction_failure_still_serves_request(
+        self, exporter: InMemorySpanExporter
+    ) -> None:
         with (
             patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
+                "opentelemetry.propagate.extract",
+                side_effect=ValueError("bad carrier"),
             ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
+            TestClient(_make_app()) as client,
         ):
-            app = _make_app()
-            client = TestClient(app)
-            response = client.get("/")
+            response = client.get("/", headers={"traceparent": "broken"})
+
+        assert response.text == "ok"
+        (span,) = exporter.get_finished_spans()
+        assert span.parent is None
+
+    def test_root_span_when_no_traceparent(
+        self, exporter: InMemorySpanExporter
+    ) -> None:
+        response = TestClient(_make_app()).get("/")
 
         assert response.status_code == 200
-        assert len(exporter.spans) == 1
-        assert exporter.spans[0].parent is None
+        (span,) = exporter.get_finished_spans()
+        assert span.parent is None
 
-    def test_noop_when_tracing_disabled(self) -> None:
-        tracer, exporter = _setup_tracing()
-
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=False,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            app = _make_app()
-            client = TestClient(app)
-            response = client.get("/")
+    def test_noop_when_tracing_disabled(
+        self, exporter: InMemorySpanExporter
+    ) -> None:
+        with patch("marimo._tracer._TRACING_AVAILABLE", False):
+            response = TestClient(_make_app()).get("/")
 
         assert response.status_code == 200
-        assert len(exporter.spans) == 0
+        assert not exporter.get_finished_spans()
 
-    def test_span_records_status_code(self) -> None:
-        tracer, exporter = _setup_tracing()
+    def test_span_records_status_code(
+        self, exporter: InMemorySpanExporter
+    ) -> None:
+        TestClient(_make_app()).get("/")
 
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            app = _make_app()
-            client = TestClient(app)
-            client.get("/")
-
-        assert len(exporter.spans) == 1
-        attrs = dict(exporter.spans[0].attributes or {})
+        (span,) = exporter.get_finished_spans()
+        attrs = dict(span.attributes or {})
         assert attrs["http.status_code"] == 200
         assert attrs["http.method"] == "GET"
         assert attrs["http.target"] == "/"
 
     @pytest.mark.parametrize("async_background", [False, True])
     def test_request_span_outlives_response_background_task(
-        self, async_background: bool
+        self, exporter: InMemorySpanExporter, async_background: bool
     ) -> None:
         from opentelemetry import trace
 
         from marimo._server.api.middleware import OpenTelemetryMiddleware
 
-        tracer, exporter = _setup_tracing()
         request_span: Span = trace.INVALID_SPAN
 
         def background_work() -> None:
             assert request_span.is_recording()
             assert trace.get_current_span() is request_span
-            assert exporter.spans == []
-            with tracer.start_as_current_span("background-task"):
+            assert not exporter.get_finished_spans()
+            with trace.get_tracer("background").start_as_current_span(
+                "background-task"
+            ):
                 request_span.set_attribute("background.completed", True)
 
         async def async_background_work() -> None:
@@ -209,25 +248,18 @@ class TestOpenTelemetryMiddleware:
                 iter([b"response"]), background=background
             )
 
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            app = Starlette(routes=[Route("/", endpoint)])
-            app.add_middleware(OpenTelemetryMiddleware)
-            response = TestClient(app).get("/")
+        app = Starlette(routes=[Route("/", endpoint)])
+        app.add_middleware(OpenTelemetryMiddleware)
+        response = TestClient(app).get("/")
 
         assert response.status_code == 200
         assert response.content == b"response"
         assert not request_span.is_recording()
-        assert [span.name for span in exporter.spans] == [
+        assert [span.name for span in exporter.get_finished_spans()] == [
             "background-task",
             "GET /",
         ]
-        child, parent = exporter.spans
+        child, parent = exporter.get_finished_spans()
         assert child.parent == parent.context
         assert dict(parent.attributes or {}) == {
             "http.method": "GET",
@@ -246,14 +278,13 @@ class TestOpenTelemetryMiddleware:
         "error_type", [RuntimeError, asyncio.CancelledError]
     )
     async def test_span_ends_when_stream_is_interrupted(
-        self, error_type: type[BaseException]
+        self, exporter: InMemorySpanExporter, error_type: type[BaseException]
     ) -> None:
         from opentelemetry import trace
         from opentelemetry.trace import StatusCode
 
         from marimo._server.api.middleware import OpenTelemetryMiddleware
 
-        tracer, exporter = _setup_tracing()
         request_span: Span = trace.INVALID_SPAN
         messages: list[Message] = []
 
@@ -288,21 +319,13 @@ class TestOpenTelemetryMiddleware:
             "query_string": b"",
             "headers": [],
         }
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-            pytest.raises(error_type, match="stream interrupted"),
-        ):
+        with pytest.raises(error_type, match="stream interrupted"):
             await OpenTelemetryMiddleware(app)(scope, receive, send)
 
         assert len(messages) == 2
         assert not request_span.is_recording()
         assert trace.get_current_span() is trace.INVALID_SPAN
-        assert len(exporter.spans) == 1
-        span = exporter.spans[0]
+        (span,) = exporter.get_finished_spans()
         assert span.context == request_span.get_span_context()
         assert dict(span.attributes or {}) == {
             "http.method": "GET",
@@ -314,10 +337,11 @@ class TestOpenTelemetryMiddleware:
             assert any(event.name == "exception" for event in span.events)
 
     @pytest.mark.parametrize("scope_type", ["websocket", "lifespan"])
-    async def test_non_http_scopes_pass_through(self, scope_type: str) -> None:
+    async def test_non_http_scopes_pass_through(
+        self, exporter: InMemorySpanExporter, scope_type: str
+    ) -> None:
         from marimo._server.api.middleware import OpenTelemetryMiddleware
 
-        tracer, exporter = _setup_tracing()
         scope: Scope = {"type": scope_type}
         calls: list[Scope] = []
 
@@ -336,122 +360,44 @@ class TestOpenTelemetryMiddleware:
             del message
             pytest.fail("The tracing middleware must not send messages")
 
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            await OpenTelemetryMiddleware(app)(
-                scope, expected_receive, expected_send
-            )
+        await OpenTelemetryMiddleware(app)(
+            scope, expected_receive, expected_send
+        )
 
         assert calls == [scope]
-        assert exporter.spans == []
+        assert not exporter.get_finished_spans()
 
 
 @pytest.mark.requires("opentelemetry")
 class TestTracePropagationThroughRealApp:
-    """Integration tests using create_starlette_app + setup_mcp_server.
+    @pytest.mark.parametrize("remote_parent", [True, False])
+    def test_mcp_request(
+        self, exporter: InMemorySpanExporter, remote_parent: bool
+    ) -> None:
+        pytest.importorskip("mcp")
+        from opentelemetry.trace import TraceFlags
 
-    These verify that OpenTelemetryMiddleware actually intercepts
-    requests to MCP endpoints in the real application middleware stack,
-    not a hand-built analogue that could drift from production.
-    """
-
-    def setup_method(self) -> None:
-        _reset_otel()
-
-    def teardown_method(self) -> None:
-        _reset_otel()
-
-    def _create_real_app(self) -> Starlette:
-        """Build the real Starlette app and mount MCP, just like start.py."""
+        from marimo._mcp.setup import setup_mcp_server
         from marimo._server.main import create_starlette_app
         from tests._server.mocks import get_mock_session_manager
 
         app = create_starlette_app(
-            base_url="",
-            enable_auth=False,
-            skew_protection=False,
+            base_url="", enable_auth=False, skew_protection=False
         )
+        app.state.session_manager = get_mock_session_manager()
+        setup_mcp_server(app, "tools")
 
-        session_manager = get_mock_session_manager()
-        app.state.session_manager = session_manager
+        headers = {"traceparent": TRACEPARENT} if remote_parent else {}
+        client = TestClient(app, raise_server_exceptions=False)
+        client.get("/mcp/server", headers=headers)
 
-        if "mcp" in sys.modules or _has_mcp():
-            from marimo._mcp.setup import setup_mcp_server
-
-            setup_mcp_server(app, "tools")
-
-        return app
-
-    def test_mcp_request_produces_span_with_traceparent(self) -> None:
-        if not _has_mcp():
-            pytest.skip("mcp package not installed")
-
-        from opentelemetry.trace import TraceFlags
-
-        tracer, exporter = _setup_tracing()
-
-        parent_trace_id = "0af7651916cd43dd8448eb211c80319c"
-        parent_span_id = "b7ad6b7169203331"
-        traceparent = f"00-{parent_trace_id}-{parent_span_id}-01"
-
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            app = self._create_real_app()
-            client = TestClient(app, raise_server_exceptions=False)
-            client.get(
-                "/mcp/server",
-                headers={"traceparent": traceparent},
-            )
-
-        mcp_spans = [s for s in exporter.spans if "/mcp" in (s.name or "")]
-        assert len(mcp_spans) >= 1, (
-            f"Expected a span for /mcp/server, got: {[s.name for s in exporter.spans]}"
-        )
-
-        span = mcp_spans[0]
-        assert span.parent is not None, "Span should be a child, not a root"
-        assert format(span.parent.trace_id, "032x") == parent_trace_id
-        assert format(span.parent.span_id, "016x") == parent_span_id
-        assert span.parent.trace_flags == TraceFlags(1)
-
-    def test_mcp_request_root_span_without_traceparent(self) -> None:
-        if not _has_mcp():
-            pytest.skip("mcp package not installed")
-
-        tracer, exporter = _setup_tracing()
-
-        with (
-            patch(
-                "marimo._server.api.middleware.is_tracing_enabled",
-                return_value=True,
-            ),
-            patch("marimo._server.api.middleware.server_tracer", tracer),
-        ):
-            app = self._create_real_app()
-            client = TestClient(app, raise_server_exceptions=False)
-            client.get("/mcp/server")
-
-        mcp_spans = [s for s in exporter.spans if "/mcp" in (s.name or "")]
-        assert len(mcp_spans) >= 1, (
-            f"Expected a span for /mcp/server, got: {[s.name for s in exporter.spans]}"
-        )
-        assert mcp_spans[0].parent is None
-
-
-def _has_mcp() -> bool:
-    try:
-        import mcp  # noqa: F401
-
-        return True
-    except ImportError:
-        return False
+        spans = [s for s in exporter.get_finished_spans() if "/mcp" in s.name]
+        assert spans
+        parent = spans[0].parent
+        if remote_parent:
+            assert parent is not None
+            assert parent.trace_id == TRACE_ID
+            assert parent.span_id == SPAN_ID
+            assert parent.trace_flags == TraceFlags(1)
+        else:
+            assert parent is None

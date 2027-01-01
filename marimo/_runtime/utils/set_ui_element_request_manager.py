@@ -91,6 +91,7 @@ def _merge_ui_commands(
             values=list(merged.values()),
             token=last_cmd.token,
             request=last_cmd.request,
+            trace_context=last_cmd.trace_context,
         )
     ]
 
@@ -109,6 +110,7 @@ def _merge_model_commands(
     matches that key.
     """
     result: list[ModelCommand] = []
+    latest: dict[WidgetModelId, ModelCommand] = {}
     model_state: dict[WidgetModelId, dict[str, Any]] = {}
     model_buffers: dict[WidgetModelId, dict[BufferPath, bytes]] = {}
 
@@ -117,6 +119,7 @@ def _merge_model_commands(
             result.append(cmd)
         elif isinstance(cmd.message, ModelUpdateMessage):
             mid = cmd.model_id
+            latest[mid] = cmd
             if mid not in model_state:
                 model_state[mid] = {}
                 model_buffers[mid] = {}
@@ -141,6 +144,7 @@ def _merge_model_commands(
         result.append(
             ModelCommand(
                 model_id=mid,
+                trace_context=latest[mid].trace_context,
                 message=ModelUpdateMessage(
                     state=state,
                     buffer_paths=[list(p) for p in paths],

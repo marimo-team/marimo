@@ -58,7 +58,11 @@ def kebab_case(name: str) -> str:
 
 
 class Command(
-    msgspec.Struct, rename="camel", tag_field="type", tag=kebab_case
+    msgspec.Struct,
+    rename="camel",
+    tag_field="type",
+    tag=kebab_case,
+    kw_only=True,
 ):
     """Base class for runtime commands.
 
@@ -67,6 +71,9 @@ class Command(
     camelCase field names. The "type" tag discriminates between commands during
     deserialization for type-safe routing.
     """
+
+    # Server-to-kernel only. Keep trace metadata out of notebook request headers.
+    trace_context: dict[str, str] | msgspec.UnsetType = msgspec.UNSET
 
 
 T = TypeVar("T")

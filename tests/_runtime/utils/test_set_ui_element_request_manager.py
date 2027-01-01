@@ -81,7 +81,10 @@ def test_process_request_keeps_latest_value_per_id() -> None:
         object_ids=["obj1"], values=[1], token="token1"
     )
     request2 = UpdateUIElementCommand(
-        object_ids=["obj1"], values=[2], token="token2"
+        object_ids=["obj1"],
+        values=[2],
+        token="token2",
+        trace_context={"traceparent": "latest"},
     )
 
     # Put the second request in the queue
@@ -94,6 +97,7 @@ def test_process_request_keeps_latest_value_per_id() -> None:
     assert len(result) == 1
     cmd = result[0]
     assert isinstance(cmd, UpdateUIElementCommand)
+    assert cmd.trace_context == request2.trace_context
     assert len(cmd.object_ids) == 1
     assert cmd.object_ids[0] == "obj1"
     assert cmd.values[0] == 2
@@ -226,6 +230,7 @@ def test_model_update_merging_same_model() -> None:
     cmd2 = ModelCommand(
         model_id="model-1",
         message=ModelUpdateMessage(state={"x": 10, "z": 3}, buffer_paths=[]),
+        trace_context={"traceparent": "latest"},
         buffers=[],
     )
     q.put(cmd2)
@@ -237,6 +242,7 @@ def test_model_update_merging_same_model() -> None:
     assert isinstance(cmd, ModelCommand)
     assert cmd.model_id == "model-1"
     assert isinstance(cmd.message, ModelUpdateMessage)
+    assert cmd.trace_context == cmd2.trace_context
     # x=10 from cmd2 (last-write-wins), y=2 from cmd1, z=3 from cmd2
     assert cmd.message.state == {"x": 10, "y": 2, "z": 3}
 

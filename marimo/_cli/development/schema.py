@@ -10,7 +10,7 @@ import msgspec.json
 from marimo._data.models import DataType
 from marimo._messaging.errors import Error as MarimoError
 from marimo._messaging.notification import EditorNotification
-from marimo._runtime.commands import ClientCommand
+from marimo._runtime.commands import ClientCommand, Command
 
 
 def _generate_schema_components(
@@ -166,6 +166,9 @@ def _enrich_branded_types(
             continue
 
         properties = schema.get("properties", {})
+        if issubclass(struct_cls, Command):
+            # Only the server supplies trace context, after request validation.
+            properties.pop("traceContext", None)
 
         try:
             hints = typing.get_type_hints(struct_cls)

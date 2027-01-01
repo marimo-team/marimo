@@ -38,7 +38,11 @@ from marimo._server.api.deps import AppState, AppStateBase
 from marimo._server.codes import WebSocketCodes
 from marimo._server.uvicorn_utils import close_uvicorn
 from marimo._session.model import SessionMode
-from marimo._tracer import is_tracing_enabled, server_tracer
+from marimo._tracer import (
+    attach_trace_context,
+    is_tracing_enabled,
+    server_tracer,
+)
 from marimo._utils.asyncio_utils import supervised_task
 from marimo._utils.print import print_tabbed
 
@@ -321,20 +325,22 @@ class OpenTelemetryMiddleware:
             await self.app(scope, receive, send)
             return
 
-        from opentelemetry.propagate import extract
-
         request = Request(scope)
-        ctx = extract(carrier=request.headers)
-
-        with server_tracer.start_as_current_span(
-            f"{request.method} {request.url.path}",
-            kind=self.trace.SpanKind.SERVER,
-            context=ctx,
-            attributes={
-                "http.method": request.method,
-                "http.target": request.url.path or "",
-            },
-        ) as span:
+        # An instrumented ASGI host has already extracted the remote parent.
+        active = self.trace.get_current_span().get_span_context().is_valid
+        with (
+            attach_trace_context(
+                None if active else request.headers, inherit_current=True
+            ),
+            server_tracer.start_as_current_span(
+                f"{request.method} {request.url.path}",
+                kind=self.trace.SpanKind.SERVER,
+                attributes={
+                    "http.method": request.method,
+                    "http.target": request.url.path or "",
+                },
+            ) as span,
+        ):
 
             async def send_with_status(message: Message) -> None:
                 if message["type"] == "http.response.start":
