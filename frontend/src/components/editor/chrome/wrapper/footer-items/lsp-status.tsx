@@ -141,11 +141,18 @@ export const LspStatus: React.FC = () => {
       <b>LSP Status</b>
       <div className="mt-1 text-xs space-y-1">
         {data?.servers.map((server) => (
-          <div key={server.serverId} className="flex justify-between gap-2">
-            <span>{server.serverId}</span>
-            <span className={getServerStatusColor(server.status)}>
-              {getServerStatusDisplay(server.status, server.lastPingMs)}
-            </span>
+          <div key={server.serverId}>
+            <div className="flex justify-between gap-2">
+              <span>{server.serverId}</span>
+              <span className={getServerStatusColor(server.status)}>
+                {getServerStatusDisplay(server.status, server.lastPingMs)}
+              </span>
+            </div>
+            {server.error && (
+              <div className="max-w-xs break-words text-muted-foreground">
+                {server.error}
+              </div>
+            )}
           </div>
         ))}
       </div>

@@ -3429,7 +3429,9 @@ components:
           - type: 'null'
           default: null
         port:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
         serverId:
           type: string
         startedAt:

@@ -5716,7 +5716,7 @@ export interface components {
       error?: string | null;
       /** @default null */
       lastPingMs?: number | null;
-      port: number;
+      port: number | null;
       serverId: string;
       /** @default null */
       startedAt?: number | null;
