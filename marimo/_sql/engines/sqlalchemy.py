@@ -30,6 +30,7 @@ from marimo._sql.engines.types import (
 from marimo._sql.utils import (
     convert_to_output,
     sql_type_to_data_type,
+    unique_column_names,
 )
 from marimo._types.ids import VariableName
 
@@ -197,6 +198,7 @@ class SQLAlchemyEngine(SQLConnection["Engine"]):
             if sql_output_format == "native":
                 return result
 
+            columns = list(result.keys()) if result.returns_rows else []
             rows = result.fetchall() if result.returns_rows else None
 
             try:
@@ -210,15 +212,25 @@ class SQLAlchemyEngine(SQLConnection["Engine"]):
             def convert_to_polars() -> pl.DataFrame:
                 import polars as pl
 
+                unique_cols = unique_column_names(columns)
+                has_duplicates = unique_cols != columns
+                frame_rows = [tuple(row) for row in rows] if has_duplicates else rows
+                schema = unique_cols if has_duplicates else None
+                kwargs: dict[str, Any] = (
+                    {"schema": schema, "orient": "row"} if has_duplicates else {}
+                )
+
                 try:
-                    return pl.DataFrame(rows)
+                    return pl.DataFrame(frame_rows, **kwargs)
                 except pl.exceptions.ComputeError as e:
                     if "infer_schema_length" not in str(e):
                         raise
                     # Only scan all rows when sampled inference fails. Reuse
                     # the fetched rows so SQL with side effects runs just once.
                     try:
-                        return pl.DataFrame(rows, infer_schema_length=None)
+                        return pl.DataFrame(
+                            frame_rows, infer_schema_length=None, **kwargs
+                        )
                     except pl.exceptions.SchemaError as retry_error:
                         # Preserve auto's pandas fallback for incompatible types.
                         raise e from retry_error

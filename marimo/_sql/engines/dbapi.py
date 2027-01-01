@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from marimo import _loggers
 from marimo._sql.engines.types import QueryEngine, fabricates_attributes
-from marimo._sql.utils import convert_to_output
+from marimo._sql.utils import convert_to_output, unique_column_names
 
 LOGGER = _loggers.marimo_logger()
 
@@ -71,9 +71,10 @@ class DBAPIEngine(QueryEngine[DBAPIConnection]):
             def convert_to_polars() -> pl.DataFrame:
                 import polars as pl
 
-                data: dict[str, list[Any]] = {col: [] for col in columns}
+                unique_cols = unique_column_names(columns)
+                data: dict[str, list[Any]] = {col: [] for col in unique_cols}
                 for row in rows:
-                    for i, col in enumerate(columns):
+                    for i, col in enumerate(unique_cols):
                         data[col].append(row[i])
                 return pl.DataFrame(data)
 

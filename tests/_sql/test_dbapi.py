@@ -220,3 +220,18 @@ def test_get_cursor_metadata(dbapi_engine: DBAPIEngine) -> None:
         assert result is not None
         assert len(result["columns"]) == 3
         assert result["sql_statement_type"] == "Query/DDL"
+
+
+@pytest.mark.parametrize("output_format", ["auto", "polars"])
+def test_dbapi_engine_duplicate_columns(
+    dbapi_engine: DBAPIEngine, output_format: str
+) -> None:
+    pl = pytest.importorskip("polars")
+    with patch.object(
+        dbapi_engine, "sql_output_format", return_value=output_format
+    ):
+        result = dbapi_engine.execute('SELECT 1 AS "A", 2 AS "A", 3 AS "A_1"')
+
+    assert isinstance(result, pl.DataFrame)
+    assert result.columns == ["A", "A_1", "A_1_1"]
+    assert result.rows() == [(1, 2, 3)]

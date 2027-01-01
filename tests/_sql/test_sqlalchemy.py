@@ -1821,3 +1821,26 @@ def test_snowflake_default_database_queried_when_not_in_url(make_engine):
     assert engine.get_default_database() == "MY_DB"
     executed_sql = engine._mock_conn.execute.call_args[0][0]
     assert str(executed_sql) == "SELECT current_database()"
+
+
+@pytest.mark.skipif(
+    not HAS_SQLALCHEMY or not HAS_POLARS,
+    reason="SQLAlchemy and Polars not installed",
+)
+@pytest.mark.parametrize("output_format", ["auto", "polars"])
+def test_sqlalchemy_engine_duplicate_columns(
+    empty_sqlite_engine: sa.Engine, output_format: str
+) -> None:
+    import polars as pl
+
+    engine = SQLAlchemyEngine(empty_sqlite_engine)
+    with mock.patch.object(
+        engine, "sql_output_format", return_value=output_format
+    ):
+        result = engine.execute(
+            'SELECT 1 AS "A", 2 AS "A", 3 AS "A_1"'
+        )
+
+    assert isinstance(result, pl.DataFrame)
+    assert result.columns == ["A", "A_1", "A_1_1"]
+    assert result.rows() == [(1, 2, 3)]

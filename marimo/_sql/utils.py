@@ -473,3 +473,19 @@ def strip_explain_from_error_message(error_message: str) -> str:
         )
 
     return result
+
+
+def unique_column_names(columns: list[str]) -> list[str]:
+    """Disambiguate duplicate SQL column names using DuckDB-style suffixes."""
+    if len(columns) == len(set(columns)):
+        return columns
+
+    seen: set[str] = set()
+    unique: list[str] = []
+    for col in columns:
+        candidate = col
+        while candidate in seen:
+            candidate = f"{candidate}_1"
+        seen.add(candidate)
+        unique.append(candidate)
+    return unique
