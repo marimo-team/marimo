@@ -40,6 +40,27 @@ if TYPE_CHECKING:
 
 LOGGER = _loggers.marimo_logger()
 
+# pd.api.types.infer_dtype results for object columns that hold one kind of
+# scalar and can be searched by casting to string.
+_SCALAR_INFERRED_DTYPES = frozenset(
+    {
+        "string",
+        "integer",
+        "floating",
+        "mixed-integer-float",
+        "decimal",
+        "complex",
+        "boolean",
+        "datetime64",
+        "datetime",
+        "date",
+        "timedelta64",
+        "timedelta",
+        "time",
+        "period",
+    }
+)
+
 
 def _dataframe_to_arrow_ipc(df: pd.DataFrame) -> bytes:
     """Serialize a pandas DataFrame to Arrow IPC bytes."""
@@ -563,6 +584,39 @@ class PandasTableManagerFactory(TableManagerFactory):
                 result = super().search(query)
                 native_df = nw.to_native(result.data)
                 return PandasTableManager(native_df)
+
+            def _search_expression(
+                self, column: str, dtype: Any, pattern: str
+            ) -> nw.Expr | nw.Series[Any] | None:
+                expression = super()._search_expression(column, dtype, pattern)
+                if expression is not None or dtype != nw.Object:
+                    return expression
+                # pandas keeps dates, Decimals, UUIDs and mixed values in
+                # object columns. Homogeneous scalar columns are searched as
+                # strings; in mixed ones, lists and dicts are masked out first
+                # so they stay unsearchable, like List columns, and so are bytes.
+                values = nw.to_native(self.data)[column]
+                kind = pd.api.types.infer_dtype(values, skipna=True)
+                # Bytes can't always be decoded as text, so a bytes column is
+                # skipped like a Binary one.
+                if kind in ("empty", "bytes"):
+                    return None
+                if kind in _SCALAR_INFERRED_DTYPES:
+                    return nw.col(column).cast(nw.String).str.contains(pattern)
+                nested = values.map(
+                    lambda v: (
+                        pd.api.types.is_list_like(v)
+                        or isinstance(v, (bytes, bytearray, memoryview))
+                    )
+                ).astype(bool)
+                text = values.where(~nested & values.notna()).astype("string")
+                matches = text.str.contains(pattern, regex=True, na=False)
+                return nw.new_series(
+                    column,
+                    matches.to_numpy(dtype=bool),
+                    nw.Boolean,
+                    backend=self.data.implementation,
+                )
 
             @staticmethod
             def is_type(value: Any) -> bool:
