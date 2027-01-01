@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
+from marimo._client.transport import (
+    Request as ClientRequest,
+    Response as ClientResponse,
+    Transport,
+)
 from marimo._server.host import HOST_API_PATH
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, MutableMapping
+    from collections.abc import AsyncIterator, Callable, MutableMapping
 
     from starlette.applications import Starlette
     from starlette.testclient import WebSocketTestSession
@@ -211,3 +218,28 @@ async def wait_for(
 
 def until_ready(response: Response) -> bool:
     return "ready" in response.names()
+
+
+def host_transport(app: Starlette) -> Transport:
+    """Run the client's requests against the host's ASGI routes in memory."""
+
+    @asynccontextmanager
+    async def send(req: ClientRequest) -> AsyncIterator[ClientResponse]:
+        response = await finished(
+            app,
+            req.method,
+            unquote(req.url.path).removeprefix(HOST_API_PATH),
+            headers={
+                k: v for k, v in req.headers.items() if k != "Content-Type"
+            },
+            body=req.body or b"",
+            host=req.url.netloc,
+            query=req.url.query,
+        )
+        yield ClientResponse(
+            response.status,
+            response.headers.get("content-type", ""),
+            response.body,
+        )
+
+    return send
