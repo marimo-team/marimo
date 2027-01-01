@@ -37,8 +37,8 @@ tools, available to you at all times and on all devices.
     When you save a WASM notebook, a copy of your code is saved to your
     web browser's local storage. When you return to
     [marimo.app](https://marimo.app), the last notebook you worked on will be
-    re-opened. You can also click a button to save your notebook to
-    the [Community Cloud](community_cloud/index.md).
+    re-opened. You can also click the `Save to molab` button to save your
+    notebook to [molab](../molab.md).
 
 ### Share via links
 
