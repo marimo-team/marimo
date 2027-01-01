@@ -61,6 +61,13 @@ def test_markdown_to_marimo_non_raw_roundtrips(
     assert extract_markdown(code) == markdown
 
 
+@pytest.mark.parametrize("prefix", ["", "r", "f", "fr"])
+def test_markdown_to_marimo_preserves_literal_braces(prefix: str) -> None:
+    markdown = "The next term is $x^{n+1}$."
+    code = format.markdown_to_marimo(markdown, prefix)
+    assert extract_markdown(code) == markdown
+
+
 def test_markdown_to_marimo_non_raw_uses_frontend_escape() -> None:
     # The editor only reverses `\"""`
     code = format.markdown_to_marimo('say """hi"""', "")
