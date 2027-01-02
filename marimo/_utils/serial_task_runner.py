@@ -127,14 +127,16 @@ class SerialTaskRunner:
             loop.call_soon_threadsafe(_safe_on_error)
 
     async def drain(self) -> None:
-        """Await every in-flight task, then clear the pending list.
+        """Await tasks pending at entry and retain unfinished later submissions.
 
         `return_exceptions=True` so a failing task doesn't abort the drain.
         """
         if not self._pending:
             return
         await asyncio.gather(*self._pending, return_exceptions=True)
-        self._pending.clear()
+        self._pending[:] = [
+            future for future in self._pending if not future.done()
+        ]
 
     def shutdown(self, *, wait: bool = False) -> None:
         """Tear down the executor. Idempotent; no-op if never materialized.
