@@ -159,6 +159,36 @@ class TestAsyncPath:
         await runner.drain()
         assert runner.pending == []
 
+    async def test_drain_preserves_tasks_submitted_while_waiting(
+        self, runner: SerialTaskRunner
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        release_first = threading.Event()
+        release_second = threading.Event()
+
+        def submit_second() -> None:
+            runner.submit(release_second.wait)
+            release_first.set()
+
+        try:
+            runner.submit(release_first.wait)
+            pending = runner.pending
+            loop.call_soon(submit_second)
+            async with asyncio.timeout(5):
+                await runner.drain()
+
+            assert runner.pending is pending
+            assert len(pending) == 1
+            assert not pending[0].done()
+
+            release_second.set()
+            async with asyncio.timeout(5):
+                await runner.drain()
+            assert runner.pending == []
+        finally:
+            release_first.set()
+            release_second.set()
+
     async def test_failed_task_does_not_block_drain(
         self, runner: SerialTaskRunner
     ) -> None:
