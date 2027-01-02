@@ -14,7 +14,8 @@ from marimo._config.settings import GLOBAL_SETTINGS
 
 # Check if we're on Windows and if ANSI colors are supported
 def _supports_color() -> bool:
-    if os.environ.get("NO_COLOR") == "1":
+    # Per https://no-color.org/, any non-empty NO_COLOR disables ANSI colors.
+    if os.environ.get("NO_COLOR"):
         return False
 
     # Windows 10 build 14931+ supports ANSI color codes

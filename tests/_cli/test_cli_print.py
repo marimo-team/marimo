@@ -73,3 +73,20 @@ def test_orange_and_yellow_have_distinct_colors(
         f"\033[38;5;208m{reset_bold}(Deprecated)\033[0m"
     )
     assert cli_print.yellow("model") == f"\033[33m{reset_bold}model\033[0m"
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes"])
+def test_supports_color_respects_any_non_empty_no_color(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("NO_COLOR", value)
+    assert cli_print._supports_color() is False
+
+
+def test_supports_color_ignores_empty_no_color(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "")
+    monkeypatch.setattr(cli_print.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(cli_print.os, "name", "posix")
+    assert cli_print._supports_color() is True
